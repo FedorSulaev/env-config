@@ -28,7 +28,7 @@
     yq-go
     php83
     php83Packages.composer
-    julia-lts
+    julia
     python313Packages.pynvim
     nixos-generators
     nixos-rebuild
