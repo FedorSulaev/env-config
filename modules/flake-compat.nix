@@ -72,8 +72,11 @@ in
           inputs.disko.nixosModules.disko
           inputs.NixVirt.nixosModules.default
           inputs.sops-nix.nixosModules.sops
+
+          inputs.hermes-agent.nixosModules.default
           ../hosts/common/disks/host-disk.nix
           ../hosts/stonebark/stonebark.nix
+          ../hosts/stonebark/hermes.nix
           inputs.home-manager.nixosModules.home-manager
           {
             home-manager = {

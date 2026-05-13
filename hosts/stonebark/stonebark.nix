@@ -20,6 +20,9 @@
     age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
     secrets."ddns_env" = { };
     secrets."nextcloud_env" = { };
+    secrets."hermes_env" = {
+      restartUnits = [ "hermes-agent.service" ];
+    };
   };
 
   boot = {
@@ -30,7 +33,7 @@
     loader = {
       systemd-boot = {
         enable = true;
-        configurationLimit = 3;
+        configurationLimit = 2;
       };
       efi.canTouchEfiVariables = true;
     };
@@ -117,6 +120,31 @@
             '';
           };
         };
+        "${config.hostSpec.networking.dns.riverfall.hermes.domain}" = {
+          enableACME = true;
+          forceSSL = true;
+          locations."/" = {
+            proxyPass = "http://${config.hostSpec.networking.dns.riverfall.hermes.target}";
+            proxyWebsockets = true;
+            extraConfig = ''
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $remote_addr;
+              proxy_set_header X-Forwarded-Host $host;
+              proxy_set_header X-Forwarded-Proto https;
+              proxy_set_header X-Forwarded-Port 443;
+
+              proxy_read_timeout 3600s;
+              proxy_send_timeout 3600s;
+              proxy_buffering off;
+
+              allow 127.0.0.1;
+              allow ::1;
+              allow 192.168.0.0/24;
+              deny all;
+            '';
+          };
+        };
         "obsistant.com" = {
           enableACME = true;
           forceSSL = true;
@@ -165,6 +193,7 @@
       ''
         ${stonebarkIp} ${config.hostSpec.networking.dns.riverfall.actual.domain}
         ${stonebarkIp} ${config.hostSpec.networking.dns.riverfall.nextcloud.domain}
+        ${stonebarkIp} ${config.hostSpec.networking.dns.riverfall.hermes.domain}
       '';
   };
 
