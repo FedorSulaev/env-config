@@ -102,14 +102,6 @@
       };
     };
 
-    hermesHomeFiles = {
-      "SOUL.md" = builtins.readFile ./agents/coordinator.md;
-    };
-
-    documents = {
-      "AGENTS.md" = builtins.readFile ./agents/common.md;
-    };
-
     environment = {
       TZ = "Europe/Bucharest";
     };
