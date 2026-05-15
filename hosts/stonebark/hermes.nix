@@ -23,62 +23,6 @@
     settings = {
       timezone = "Europe/Bucharest";
 
-      model = {
-        provider = "openai-codex";
-        default = "gpt-6.3-astra";
-        openai_runtime = "auto";
-      };
-
-      agent = {
-        max_turns = 40;
-
-        disabled_toolsets = [
-          "terminal"
-          "code_execution"
-          "file"
-          "browser"
-          "computer_use"
-          "cronjob"
-        ];
-      };
-
-      platform_toolsets = {
-        cli = [
-          "memory"
-          "skills"
-          "kanban"
-          "clarity"
-        ];
-
-        telegram = [
-          "memory"
-          "skills"
-          "kanban"
-          "clarity"
-        ];
-      };
-
-      terminal = {
-        backend = "local";
-        timeout = 120;
-        cwd = "/var/lib/hermes/workspace";
-      };
-
-      memory = {
-        memory_enabled = true;
-        user_profile_enabled = true;
-        write_approval = true;
-      };
-
-      skills.write_approval = true;
-
-      approvals = {
-        mode = "manual";
-        cron_mode = "deny";
-        single_query_mode = "deny";
-        unattended_mode = "deny";
-      };
-
       kanban = {
         dispatch_in_gateway = true;
         dispatch_interval_seconds = 60;
