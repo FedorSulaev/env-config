@@ -1,53 +1,150 @@
-{ config, ... }:
+{ config, inputs, lib, pkgs, ... }:
 
+let
+  organization = inputs.env-secrets.hermes;
+
+  inherit (organization)
+    profiles
+    common
+    policy;
+
+  stateDir = "/var/lib/hermes";
+  workingDirectory = "${stateDir}/workspace";
+
+  yaml = pkgs.formats.yaml { };
+
+  # Infrastructure settings owned by env-config.
+  gatewaySettings = {
+    gateway.multiplex_profiles = true;
+
+    kanban = {
+      dispatch_in_gateway = true;
+      dispatch_interval_seconds = 60;
+
+      max_in_progress = 2;
+      max_in_progress_per_profile = 1;
+
+      auto_decompose = true;
+      auto_promote_children = false;
+
+      orchestrator_profile = "default";
+    };
+
+    webapp = {
+      enabled = true;
+      host = "127.0.0.1";
+      port = 9120;
+
+      public_url =
+        "https://${config.hostSpec.networking.dns.riverfall.hermes.domain}";
+    };
+  };
+
+  # Generate each profile's complete configuration.
+  mkProfileConfig = profile:
+    lib.recursiveUpdate
+      (lib.recursiveUpdate common {
+        agent.disabled_toolsets =
+          profile.disabledTools or [ ];
+
+        platform_toolsets = {
+          cli = profile.tools;
+          telegram = profile.tools;
+        };
+      })
+      (profile.settings or { });
+
+  # Combine the role definition and common organizational policy.
+  mkSoul = profile:
+    builtins.readFile profile.soul
+    + "\n\n---\n\n"
+    + policy;
+
+  # Metadata used by the agent roster and Kanban routing.
+  mkProfileMetadata = profile: {
+    description = profile.description;
+    description_auto = false;
+    display_name = profile.title;
+
+    ui_meta."hermes-bots".title = profile.title;
+  };
+
+  defaultProfile = profiles.default;
+
+  namedProfiles =
+    lib.filterAttrs (name: _: name != "default") profiles;
+
+  defaultConfig = lib.recursiveUpdate
+    (mkProfileConfig defaultProfile)
+    gatewaySettings;
+
+  # Every named profile lives under HERMES_HOME/profiles/.
+  profileFiles = lib.foldl' lib.recursiveUpdate { } (
+    lib.mapAttrsToList
+      (name: profile: {
+        "profiles/${name}/config.yaml" =
+          yaml.generate
+            "hermes-${name}-config.yaml"
+            (mkProfileConfig profile);
+
+        "profiles/${name}/profile.yaml" =
+          yaml.generate
+            "hermes-${name}-profile.yaml"
+            (mkProfileMetadata profile);
+
+        "profiles/${name}/SOUL.md" =
+          mkSoul profile;
+      })
+      namedProfiles
+  );
+
+in
 {
   services.hermes-agent = {
     enable = true;
     addToSystemPackages = true;
 
-    environmentFiles = [
-      config.sops.secrets."hermes_env".path
-    ];
-
     user = "hermes";
     group = "hermes";
     createUser = true;
 
-    stateDir = "/var/lib/hermes";
-    workingDirectory = "/var/lib/hermes/workspace";
+    inherit stateDir workingDirectory;
 
     container.enable = false;
-
     backend.mode = "none";
 
-    settings = {
-      timezone = "Europe/Bucharest";
+    environmentFiles = [
+      config.sops.secrets."hermes_env".path
+    ];
 
-      kanban = {
-        dispatch_in_gateway = true;
-        dispatch_interval_seconds = 60;
+    environment.TZ = "Europe/Bucharest";
 
-        max_in_progress = 2;
-        max_in_progress_per_profile = 1;
+    # Replace the default configuration completely.
+    # Unlike settings, this does not preserve obsolete keys.
+    configFile = yaml.generate
+      "hermes-default-config.yaml"
+      defaultConfig;
 
-        auto_decompose = true;
-        auto_promote_children = false;
+    hermesHomeFiles = {
+      "SOUL.md" = mkSoul defaultProfile;
 
-        orchestrator_profile = "default";
-      };
+      "profile.yaml" =
+        yaml.generate
+          "hermes-default-profile.yaml"
+          (mkProfileMetadata defaultProfile);
+    } // profileFiles;
 
-      cron.require_restart_safe_scope = true;
-
-      webapp = {
-        enabled = true;
-        host = "127.0.0.1";
-        port = 9120;
-        public_url = "https://${config.hostSpec.networking.dns.riverfall.hermes.domain}";
-      };
-    };
-
-    environment = {
-      TZ = "Europe/Bucharest";
-    };
+    extraPackages = with pkgs; [
+      git
+      gh
+      openssh
+      nix
+      nixfmt
+      statix
+      deadnix
+      jq
+      ripgrep
+      just
+    ];
   };
 }

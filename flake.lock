@@ -44,11 +44,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1797090979,
-        "narHash": "sha256-2yX408xvBxF02dTuTDowGZelk+fYL3ZPkSH9dl6yD+g=",
+        "lastModified": 1797101694,
+        "narHash": "sha256-n2HvosrxYwVIgDUqob9EBec3ihS0eKx4ZSLVv/lvBn4=",
         "ref": "refs/heads/main",
-        "rev": "b4fcf2dd08f855f3a8bd0ce3755c34f4208c7d62",
-        "revCount": 74,
+        "rev": "725a612eb7d5d1bc50e9670c8992c50c3ab6aaea",
+        "revCount": 77,
         "type": "git",
         "url": "ssh://git@github.com-env-secrets/FedorSulaev/env-secrets.git"
       },
@@ -124,11 +124,11 @@
         "uv2nix": "uv2nix"
       },
       "locked": {
-        "lastModified": 1797090018,
-        "narHash": "sha256-Hobr+u+rhuKiZqJDIwCaP7axo2oyLNBIIbWIiGCMv1g=",
+        "lastModified": 1797101380,
+        "narHash": "sha256-Uu5LwmNqdwzAWng2srgu5MEAxrvD+CyfNB3NFdvCfv4=",
         "owner": "NousResearch",
         "repo": "hermes-agent",
-        "rev": "1eeaf656749b843caac22ab66e36b30e08dd4627",
+        "rev": "7c1161b7b9c1be5ae37c878cf55d5cbf5320c4b0",
         "type": "github"
       },
       "original": {
@@ -273,11 +273,11 @@
     },
     "nixpkgs_4": {
       "locked": {
-        "lastModified": 1797089183,
-        "narHash": "sha256-8pBgmprtVWV3hA7J31K7NwHl9W8G9B27mjrBEAHa/yM=",
+        "lastModified": 1797099106,
+        "narHash": "sha256-VwFVrH+Z5nP84Xl3/mqfLsCcQcuKE/6mbZzHNAypAZk=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "ff8c1669a92f2e940794464130164ea73ed8c9a6",
+        "rev": "08d8c768827ad80b22c2537801a5b9f5635b6f65",
         "type": "github"
       },
       "original": {
