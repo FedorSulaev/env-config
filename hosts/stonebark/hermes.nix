@@ -24,10 +24,10 @@ let
       max_in_progress = 2;
       max_in_progress_per_profile = 1;
 
-      auto_decompose = true;
-      auto_promote_children = false;
+      auto_decompose = false;
+      auto_subscribe_on_create = true;
 
-      orchestrator_profile = "default";
+      orchestrator_profile = "";
     };
 
     webapp = {
