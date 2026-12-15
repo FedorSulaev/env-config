@@ -1,0 +1,15 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ "$#" -eq 0 ]; then
+  printf 'Usage: %s COMMAND [ARG ...]\n' "$0" >&2
+  exit 2
+fi
+
+dir=$(dirname "$0") || exit "$?"
+case $0 in
+  */*) [ -n "$dir" ] && [ "$dir/${0##*/}" = "$0" ] || exit 2 ;;
+  *) [ "$dir" = . ] || exit 2 ;;
+esac
+CDPATH='' cd -P "$dir/.." || exit "$?"
+exec nix --extra-experimental-features nix-command shell --file ./tools/default.nix --command "$@"
