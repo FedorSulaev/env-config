@@ -7,23 +7,11 @@
     ffmpegthumbnailer
   ];
 
-  programs.jq = {
-    enable = true;
-  };
-
-  programs.fd = {
-    enable = true;
-  };
-
-  programs.ripgrep = {
-    enable = true;
-  };
-
-  programs.fzf = {
-    enable = true;
-  };
-
-  programs.zoxide = {
-    enable = true;
+  programs = {
+    jq.enable = true;
+    fd.enable = true;
+    ripgrep.enable = true;
+    fzf.enable = true;
+    zoxide.enable = true;
   };
 }
