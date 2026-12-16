@@ -28,6 +28,30 @@ A cold cache may require the pinned GitHub archive and Nix package downloads
 or local builds. A reviewed change to the root nixpkgs pin also changes these
 tools; there is no second lock to maintain.
 
+## Static Nix checks
+
+Run all three with `./tools/run just parse fmt-check lint`, or name one recipe:
+
+| Recipe | Scope |
+| --- | --- |
+| `parse` | `nix-instantiate --parse` on every tracked `*.nix`, without evaluating the flakes |
+| `fmt-check` | `nixfmt --check` on the same files, never write mode |
+| `lint` | statix and deadnix on the same files |
+
+Git's index supplies paths; checks read **working-tree bytes**. Stage new
+files and deletions first. Use a stable checkout, trusted tools and PATH, no
+recipe overrides or inherited credentials. Each recipe requires both a zero
+exit and the requested name on a fresh pipe from the pinned Python process.
+Ordinary output alone does not count as completion.
+
+Syntax errors always fail `parse`. Formatting and lint print existing debt but
+allow it only on byte-identical files at the same path in the fixed Git base
+`4286b1350c4716de98d58fd0720220ecb1dd55b5`. Use a checkout containing that
+commit and its trees; a missing base is an error. A touched or renamed file
+must pass in full, even if some diagnostics predate the change. Summaries
+count failing tool/file pairs, not individual warnings. Recheck the debt with
+the same tools when reviewing a pin or lint configuration change.
+
 ## Tool versions
 
 To inspect the selected package versions, including statix (no `--version`):
