@@ -5,26 +5,27 @@
     ./../common/home-manager/modules/tmux-module/tmux-breezora.nix
   ];
 
-  home.packages = with pkgs; [
-    nerd-fonts.jetbrains-mono
-    alacritty
-    postgresql
-    exercism
-    nixos-anywhere
-    qemu
-    awscli2
-    jq
-    ripgrep
-    fd
-  ];
+  home = {
+    packages = with pkgs; [
+      nerd-fonts.jetbrains-mono
+      alacritty
+      postgresql
+      exercism
+      nixos-anywhere
+      qemu
+      awscli2
+      jq
+      ripgrep
+      fd
+    ];
+
+    homeDirectory = "/Users/fedorsulaev";
+    username = "fedorsulaev";
+
+    file.".config/alacritty/alacritty.toml".source = ./../common/home-manager/modules/alacritty.toml;
+  };
 
   programs.codex.enable = true;
-
-  home.homeDirectory = "/Users/fedorsulaev";
-  home.username = "fedorsulaev";
-
-  home.file.".config/alacritty/alacritty.toml".source =
-    ./../common/home-manager/modules/alacritty.toml;
 
   fonts.fontconfig.enable = true;
 }
