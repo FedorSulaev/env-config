@@ -1,16 +1,15 @@
-{ pkgs, utility, ... }:
+{ pkgs, ... }:
 {
   programs.neovim = {
     extraPackages = with pkgs; [
       gopls
     ];
     plugins = with pkgs.vimPlugins; [
-      (nvim-treesitter.withPlugins
-        (
-          plugins: with plugins; [
-            tree-sitter-go
-          ]
-        ))
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-go
+        ]
+      ))
     ];
   };
 
