@@ -1,4 +1,4 @@
-{ pkgs, lib, inputs, ... }:
+{ pkgs, lib, ... }:
 {
   imports = [
     ./modules/github-module/gh.nix
@@ -7,7 +7,7 @@
     ./modules/nvim-module/neovim.nix
   ];
 
-  _module.args.utility = import ./modules/utility.nix { lib = lib; };
+  _module.args.utility = import ./modules/utility.nix { inherit lib; };
 
   home.stateVersion = "26.05";
 
