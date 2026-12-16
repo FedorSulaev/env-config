@@ -1,4 +1,9 @@
-{ config, lib, pkgs, hostSpec, ... }:
+{
+  config,
+  lib,
+  hostSpec,
+  ...
+}:
 {
   imports = [ ../utility/host-spec.nix ];
 
