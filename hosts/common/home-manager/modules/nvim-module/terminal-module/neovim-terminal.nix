@@ -1,9 +1,7 @@
-{ ... }:
-{
-  programs.neovim =
-    {
-      initLua = ''
-        ${builtins.readFile ./terminal.lua}
-      '';
-    };
+_: {
+  programs.neovim = {
+    initLua = ''
+      ${builtins.readFile ./terminal.lua}
+    '';
+  };
 }
