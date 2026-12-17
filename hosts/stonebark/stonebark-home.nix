@@ -1,4 +1,9 @@
-{ inputs, config, pkgs, lib, ... }:
+{
+  inputs,
+  config,
+  pkgs,
+  ...
+}:
 {
   imports = [
     ../../common/utility/host-spec.nix
@@ -10,12 +15,33 @@
     inherit (inputs.env-secrets.stonebark) username;
   };
 
-  home.username = config.hostSpec.username;
-  home.homeDirectory = "/home/${config.hostSpec.username}";
-  home.stateVersion = "26.05";
-  home.sessionVariables = {
-    MOZ_ENABLE_WAYLAND = "1";
-    NIXOS_OZONE_WL = "1";
+  home = {
+    username = config.hostSpec.username;
+    homeDirectory = "/home/${config.hostSpec.username}";
+    stateVersion = "26.05";
+    sessionVariables = {
+      MOZ_ENABLE_WAYLAND = "1";
+      NIXOS_OZONE_WL = "1";
+    };
+
+    packages = with pkgs; [
+      gnome-tweaks
+      gnomeExtensions.appindicator
+      blanket
+      bitwarden-cli
+      nerd-fonts.jetbrains-mono
+      alacritty
+      steam
+      libreoffice
+      evolution
+      evolution-ews
+      anki-bin
+      mpv
+      discord
+    ];
+
+    file.".config/alacritty/alacritty.toml".source =
+      ./../common/home-manager/modules/alacritty-gnome.toml;
   };
 
   dconf.settings = {
@@ -23,7 +49,7 @@
       xkb-options = [ "ctrl:nocaps" ];
     };
     "org/gnome/shell/extensions/appindicator" = {
-    legacy-tray-enabled = false;
+      legacy-tray-enabled = false;
     };
   };
 
@@ -47,23 +73,4 @@
       };
     };
   };
-
-  home.packages = with pkgs; [
-    gnome-tweaks
-    gnomeExtensions.appindicator
-    blanket
-    bitwarden-cli
-    nerd-fonts.jetbrains-mono
-    alacritty
-    steam
-    libreoffice
-    evolution
-    evolution-ews
-    anki-bin
-    mpv
-    discord
-  ];
-
-  home.file.".config/alacritty/alacritty.toml".source =
-    ./../common/home-manager/modules/alacritty-gnome.toml;
 }
