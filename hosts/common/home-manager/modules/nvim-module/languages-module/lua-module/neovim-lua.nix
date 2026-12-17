@@ -8,14 +8,12 @@
       stylua
     ];
     plugins = with pkgs.vimPlugins; [
-      (nvim-treesitter.withPlugins
-        (
-          plugins: with plugins; [
-            tree-sitter-lua
-            tree-sitter-luadoc
-          ]
-        )
-      )
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-lua
+          tree-sitter-luadoc
+        ]
+      ))
     ];
   };
 

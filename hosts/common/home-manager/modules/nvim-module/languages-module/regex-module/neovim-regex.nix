@@ -2,12 +2,11 @@
 {
   programs.neovim = {
     plugins = with pkgs.vimPlugins; [
-      (nvim-treesitter.withPlugins
-        (
-          plugins: with plugins; [
-            tree-sitter-regex
-          ]
-        ))
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-regex
+        ]
+      ))
     ];
   };
 }
