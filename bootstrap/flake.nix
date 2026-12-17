@@ -6,7 +6,8 @@
     disko.url = "github:nix-community/disko";
   };
 
-  outputs = { self, nixpkgs, ... }@inputs:
+  outputs =
+    { self, nixpkgs, ... }@inputs:
     let
       inherit (self) outputs;
 
