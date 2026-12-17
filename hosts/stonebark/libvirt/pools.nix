@@ -13,17 +13,15 @@
         let
           volumeSpecs = [ ];
         in
-        map
-          (volume: {
-            definition = inputs.NixVirt.lib.volume.writeXML {
-              name = volume.name;
-              capacity = {
-                count = volume.sizeGiB;
-                unit = "GiB";
-              };
+        map (volume: {
+          definition = inputs.NixVirt.lib.volume.writeXML {
+            inherit (volume) name;
+            capacity = {
+              count = volume.sizeGiB;
+              unit = "GiB";
             };
-          })
-          volumeSpecs;
+          };
+        }) volumeSpecs;
     }
   ];
 }
