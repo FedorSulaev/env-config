@@ -26,12 +26,11 @@
         config = utility.toLuaFile ./dap-go.lua;
       }
       # rest-nvim
-      (nvim-treesitter.withPlugins
-        (
-          plugins: with plugins; [
-            tree-sitter-http
-          ]
-        ))
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-http
+        ]
+      ))
       {
         plugin = rest-nvim;
         type = "viml";
