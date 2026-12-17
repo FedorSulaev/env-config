@@ -1,4 +1,10 @@
-{ inputs, lib, config, pkgs, ... }:
+{
+  inputs,
+  lib,
+  config,
+  pkgs,
+  ...
+}:
 {
   imports = [
     ../../common/utility/host-spec.nix
@@ -11,17 +17,27 @@
   ];
 
   hostSpec = {
-    inherit (inputs.env-secrets.stonebark) hostName username authorizedKeys hashedPassword rootHashedPassword;
+    inherit (inputs.env-secrets.stonebark)
+      hostName
+      username
+      authorizedKeys
+      hashedPassword
+      rootHashedPassword
+      ;
     inherit (inputs.env-secrets) networking;
   };
 
   sops = {
-    defaultSopsFile = "${builtins.toString inputs.env-secrets + "/sops"}/${config.hostSpec.hostName}.enc.yaml";
+    defaultSopsFile = "${
+      builtins.toString inputs.env-secrets + "/sops"
+    }/${config.hostSpec.hostName}.enc.yaml";
     age.sshKeyPaths = [ "/etc/ssh/ssh_host_ed25519_key" ];
-    secrets."ddns_env" = { };
-    secrets."nextcloud_env" = { };
-    secrets."hermes_env" = {
-      restartUnits = [ "hermes-agent.service" ];
+    secrets = {
+      "ddns_env" = { };
+      "nextcloud_env" = { };
+      "hermes_env" = {
+        restartUnits = [ "hermes-agent.service" ];
+      };
     };
   };
 
@@ -84,7 +100,9 @@
       virtualHosts = {
         "_" = {
           default = true;
-          locations."/" = { return = "444"; };
+          locations."/" = {
+            return = "444";
+          };
         };
         "${config.hostSpec.networking.dns.riverfall.actual.domain}" = {
           enableACME = true;
@@ -165,27 +183,15 @@
     };
   };
 
-  virtualisation.libvirt = {
-    enable = true;
-    verbose = true;
-    connections."qemu:///system" = { };
-  };
-  virtualisation.libvirtd = {
-    enable = true;
-    onBoot = "start";
-    onShutdown = "shutdown";
-    qemu = {
-      swtpm.enable = true; # virtual TPM for Windows/modern OS
-    };
-    allowedBridges = [ "br0" ];
-  };
-
   networking = {
     networkmanager.enable = lib.mkForce false;
     hostName = config.hostSpec.hostName;
     useDHCP = false;
     useNetworkd = true;
-    firewall.allowedTCPPorts = [ 80 443 ];
+    firewall.allowedTCPPorts = [
+      80
+      443
+    ];
     extraHosts =
       let
         stonebarkIp = config.hostSpec.networking.hosts.stonebark.address;
@@ -363,7 +369,13 @@
       isNormalUser = true;
       name = config.hostSpec.username;
       home = config.hostSpec.home;
-      extraGroups = [ "wheel" "libvirtd" "kvm" "video" "input" ];
+      extraGroups = [
+        "wheel"
+        "libvirtd"
+        "kvm"
+        "video"
+        "input"
+      ];
       openssh.authorizedKeys.keys = config.hostSpec.authorizedKeys;
       hashedPassword = config.hostSpec.hashedPassword;
     };
@@ -374,8 +386,14 @@
   };
 
   nix.settings = {
-    trusted-users = [ "root" config.hostSpec.username ];
-    experimental-features = [ "nix-command" "flakes" ];
+    trusted-users = [
+      "root"
+      config.hostSpec.username
+    ];
+    experimental-features = [
+      "nix-command"
+      "flakes"
+    ];
   };
 
   time.timeZone = "Europe/Bucharest";
@@ -402,8 +420,22 @@
     dconf.enable = true;
   };
 
-  virtualisation.containers.enable = true;
   virtualisation = {
+    libvirt = {
+      enable = true;
+      verbose = true;
+      connections."qemu:///system" = { };
+    };
+    libvirtd = {
+      enable = true;
+      onBoot = "start";
+      onShutdown = "shutdown";
+      qemu = {
+        swtpm.enable = true; # virtual TPM for Windows/modern OS
+      };
+      allowedBridges = [ "br0" ];
+    };
+    containers.enable = true;
     podman = {
       enable = true;
       # Create a `docker` alias for podman, to use it as a drop-in replacement
@@ -455,13 +487,22 @@
       nextcloud-redis = {
         image = "docker.io/library/redis:7-alpine";
         autoStart = true;
-        cmd = [ "redis-server" "--save" "" "--appendonly" "no" ];
+        cmd = [
+          "redis-server"
+          "--save"
+          ""
+          "--appendonly"
+          "no"
+        ];
       };
 
       nextcloud = {
         image = "docker.io/library/nextcloud:35";
         autoStart = true;
-        dependsOn = [ "nextcloud-db" "nextcloud-redis" ];
+        dependsOn = [
+          "nextcloud-db"
+          "nextcloud-redis"
+        ];
         environment = {
           POSTGRES_HOST = "nextcloud-db";
           POSTGRES_DB = "nextcloud";
@@ -485,5 +526,3 @@
 
   system.stateVersion = "26.05";
 }
-
-
