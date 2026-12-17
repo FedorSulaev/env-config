@@ -2,12 +2,11 @@
 {
   programs.neovim = {
     plugins = with pkgs.vimPlugins; [
-      (nvim-treesitter.withPlugins
-        (
-          plugins: with plugins; [
-            tree-sitter-html
-          ]
-        ))
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-html
+        ]
+      ))
       {
         plugin = conform-nvim;
         type = "viml";
