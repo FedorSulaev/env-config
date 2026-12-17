@@ -29,38 +29,42 @@ let
 in
 {
   home.packages = with pkgs; [
-    (python.withPackages (ps: with ps; [
-      ipython
-      jupyter
-      ipykernel
+    (python.withPackages (
+      ps: with ps; [
+        ipython
+        jupyter
+        ipykernel
 
-      numpy
-      pandas
-      matplotlib
-      seaborn
-      geopandas
-      scipy
-      scikit-learn
-      imbalanced-learn
-      nltk
-      shap
-      lime
-      umap-learn
-      torch
-      xgboost
-      statsmodels
-      graphviz
-      flask
+        numpy
+        pandas
+        matplotlib
+        seaborn
+        geopandas
+        scipy
+        scikit-learn
+        imbalanced-learn
+        nltk
+        shap
+        lime
+        umap-learn
+        torch
+        xgboost
+        statsmodels
+        graphviz
+        flask
 
-      aif360
-    ]))
+        aif360
+      ]
+    ))
   ];
 
   programs.neovim = {
     plugins = with pkgs.vimPlugins; [
-      (nvim-treesitter.withPlugins (plugins: with plugins; [
-        tree-sitter-python
-      ]))
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-python
+        ]
+      ))
     ];
   };
 }

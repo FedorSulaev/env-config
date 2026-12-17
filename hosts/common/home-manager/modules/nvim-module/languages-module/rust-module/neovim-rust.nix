@@ -12,12 +12,11 @@
       rustfmt
     ];
     plugins = with pkgs.vimPlugins; [
-      (nvim-treesitter.withPlugins
-        (
-          plugins: with plugins; [
-            tree-sitter-rust
-          ]
-        ))
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-rust
+        ]
+      ))
       rustaceanvim
     ];
   };
