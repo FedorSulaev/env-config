@@ -6,12 +6,11 @@
       nixpkgs-fmt
     ];
     plugins = with pkgs.vimPlugins; [
-      (nvim-treesitter.withPlugins
-        (
-          plugins: with plugins; [
-            tree-sitter-nix
-          ]
-        ))
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-nix
+        ]
+      ))
     ];
   };
   home.file.".config/nvim/lsp/nixd.lua".source = ./lspconfig-nix.lua;
