@@ -1,5 +1,6 @@
-{ ... }:
-{
+args:
+# Require an attribute set without forcing any module argument values.
+builtins.seq (builtins.attrNames args) {
   disko.devices = {
     disk = {
       nvme0n1 = {
@@ -23,7 +24,9 @@
               name = "swap";
               type = "8200"; # Linux swap
               size = "8G";
-              content = { type = "swap"; };
+              content = {
+                type = "swap";
+              };
             };
             root = {
               name = "root";
@@ -61,5 +64,3 @@
     };
   };
 }
-
-
