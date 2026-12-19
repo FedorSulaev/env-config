@@ -28,15 +28,17 @@ A cold cache may require the pinned GitHub archive and Nix package downloads
 or local builds. A reviewed change to the root nixpkgs pin also changes these
 tools; there is no second lock to maintain.
 
-## Static Nix checks
+## Static checks
 
-Run all three with `./tools/run just parse fmt-check lint`, or name one recipe:
+Run the Nix checks with `./tools/run just parse fmt-check lint` and the shell
+check with `./tools/run just shell-check`, or name any one recipe:
 
 | Recipe | Scope |
 | --- | --- |
 | `parse` | `nix-instantiate --parse` on every tracked `*.nix`, without evaluating the flakes |
 | `fmt-check` | `nixfmt --check` on the same files, never write mode |
 | `lint` | statix and deadnix on the same files |
+| `shell-check` | `bash -n` or `sh -n`, then pinned `shellcheck --norc` with the same dialect, without following external sources |
 
 Git's index supplies paths; checks read **working-tree bytes**. Stage new
 files and deletions first. Use a stable checkout, trusted tools and PATH, no
@@ -50,6 +52,21 @@ tool errors and diagnostics all fail the recipe. Since statix silently skips
 files named exactly `.nix`, `lint` rejects that name in any directory. Other
 hidden names such as `.example.nix` are checked normally. Successful recipes
 report the number of files checked. These checks do not evaluate or build a host.
+
+`shell-check` requires Bash and sh on the trusted PATH. It checks tracked
+`*.sh` and `*.bash` files (Bash fallback, including tmux fragments) and
+extensionless scripts, including hidden names, with a Bash or sh shebang.
+It inspects but never runs or sources the scripts. Start the launcher in a
+clean environment; the syntax and lint subprocesses receive only PATH and
+`LC_ALL=C`. Missing, unreadable, symlinked or ambiguous candidate paths, no
+shell inputs, tool failures and diagnostics all fail the check.
+
+Shebangs select the exact basename `bash` or `sh`, directly or after `env`,
+optional `-S`, optional `--` and simple `NAME=value` assignments. Split on
+spaces and tabs only. Through the command, use ASCII letters, digits and
+`_./:+,@%-` (also `=` in assignments). Missing commands, unsupported options,
+quotes, escapes and expansions fail. Arguments after the command do not
+select a shell. Shell fragments embedded in Nix are not separate files.
 
 ## Tool versions
 

@@ -24,8 +24,8 @@ def emit(data, fd=1):
         data = data[n:]
 
 
-def capture(*cmd):
-    with sp.Popen(cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE,
+def capture(*cmd, env=None):
+    with sp.Popen(cmd, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE,
                   start_new_session=True) as proc:
         try:
             out, err = proc.communicate(timeout=120)
