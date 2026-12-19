@@ -79,6 +79,31 @@ overrides the fixture's `m1` command with `true` or `echo` to simulate a
 successful exit without acknowledgement. No host configuration or bootstrap
 script is needed.
 
+## Offline public source manifest
+
+From a stable, reviewed Linux checkout with a trusted PATH and store, private
+`TMPDIR` and no credentials, verify that the root `flake.lock` is a direct
+regular file matching `LOCK` in [sources.py](sources.py) **before launching**.
+The [launcher](run) reads the lock separately to provision tools; use a warm
+cache for offline work. Neither the launcher nor the script is a sandbox.
+
+```sh
+./tools/run python3 -I -B tools/sources.py
+./tools/run python3 -I -B tools/test_sources.py -v
+```
+
+The first command checks the whole lock before parsing, then writes one JSON
+manifest only after checking its exact bytes against `GRAPH`. Require exit 0,
+empty stderr and the complete matching stdout. `nix-store --store dummy://`
+computes paths without a daemon. Nothing is fetched or evaluated by the
+projection, and paths do not prove availability or verify source contents.
+
+Only 16 public records and their nine root edges are included. Nested inputs
+retain lock references, even to omitted nodes. Never resolve a missing node
+by fallback. For any lock change, review the ordered allowlist, edges, pins,
+NixVirt mirror and serialized output together before updating either SHA-256
+and the regression expectation. Do not regenerate digests on failure.
+
 ## Tool versions
 
 To inspect the selected package versions, including statix (no `--version`):
