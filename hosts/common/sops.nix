@@ -1,4 +1,9 @@
-{ pkgs, lib, inputs, config, ... }:
+{
+  lib,
+  inputs,
+  config,
+  ...
+}:
 let
   sopsFolder = builtins.toString inputs.env-secrets + "/sops";
 in

@@ -7,12 +7,11 @@
       bash-language-server
     ];
     plugins = with pkgs.vimPlugins; [
-      (nvim-treesitter.withPlugins
-        (
-          plugins: with plugins; [
-            tree-sitter-bash
-          ]
-        ))
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-bash
+        ]
+      ))
       {
         plugin = conform-nvim;
         type = "viml";

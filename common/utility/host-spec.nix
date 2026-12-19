@@ -1,4 +1,9 @@
-{ config, pkgs, lib, ... }:
+{
+  config,
+  pkgs,
+  lib,
+  ...
+}:
 {
   options.hostSpec = {
     username = lib.mkOption {
@@ -64,11 +69,5 @@
     };
   };
 
-  config = {
-    assertions =
-      let
-      in
-      [
-      ];
-  };
+  config.assertions = [ ];
 }

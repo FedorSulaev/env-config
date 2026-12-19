@@ -1,4 +1,10 @@
-{ inputs, pkgs, lib, config, ... }:
+{
+  inputs,
+  pkgs,
+  lib,
+  config,
+  ...
+}:
 {
   imports = [
     "${inputs.nixpkgs}/nixos/modules/installer/cd-dvd/installation-cd-minimal.nix"
@@ -37,12 +43,10 @@
   environment.etc = {
     isoBuildTime = {
       # Used to identify the latest build
-      text = lib.readFile (
-        "${pkgs.runCommand "timestamp" {
-           # builtins.currentTime requires --impure because it depends on real time
-           env.when = builtins.currentTime;
-         } "echo -n `date -d @$when  +%Y-%m-%d_%H-%M-%S` > $out"}"
-      );
+      text = lib.readFile "${pkgs.runCommand "timestamp" {
+        # builtins.currentTime requires --impure because it depends on real time
+        env.when = builtins.currentTime;
+      } "echo -n `date -d @$when  +%Y-%m-%d_%H-%M-%S` > $out"}";
     };
   };
 

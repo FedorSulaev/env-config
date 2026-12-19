@@ -8,12 +8,11 @@
       typescript-language-server
     ];
     plugins = with pkgs.vimPlugins; [
-      (nvim-treesitter.withPlugins
-        (
-          plugins: with plugins; [
-            tree-sitter-typescript
-          ]
-        ))
+      (nvim-treesitter.withPlugins (
+        plugins: with plugins; [
+          tree-sitter-typescript
+        ]
+      ))
       {
         plugin = conform-nvim;
         type = "viml";
