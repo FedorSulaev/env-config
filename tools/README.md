@@ -30,8 +30,9 @@ tools; there is no second lock to maintain.
 
 ## Static checks
 
-Run the Nix checks with `./tools/run just parse fmt-check lint` and the shell
-check with `./tools/run just shell-check`, or name any one recipe:
+Use `./tools/run just static` to run the four checks below in order, stopping
+at the first failure. The regression tests are separate. To run one check,
+name its recipe instead, e.g. `./tools/run just shell-check`:
 
 | Recipe | Scope |
 | --- | --- |
@@ -42,7 +43,7 @@ check with `./tools/run just shell-check`, or name any one recipe:
 
 Git's index supplies paths; checks read **working-tree bytes**. Stage new
 files and deletions first. Use a stable checkout, trusted tools and PATH, no
-recipe overrides or inherited credentials. Each recipe requires both a zero
+recipe overrides or inherited credentials. Each check requires both a zero
 exit and the requested name on a fresh pipe from the pinned Python process.
 Ordinary output alone does not count as completion.
 

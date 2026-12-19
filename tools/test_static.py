@@ -137,17 +137,47 @@ class StaticChecks(unittest.TestCase):
                 self.track('.hook', f'#!{command}\ntrue\n')
                 self.check('shell-check', error="shebang: '.hook'")
 
+    def test_static(self):
+        self.track('example.nix', '{ }\n')
+        self.track('example.sh', ': > ran\n')
+        gates = (*NIX, 'shell-check')
+        expected = ''.join(self.check(gate, count=1).stdout for gate in gates)
+        result = self.just('static')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        self.assertEqual(result.stdout, expected)
+
+    def test_static_stops_at_failing_check(self):
+        shell = ': > ran\n'
+        completed = ''
+        for gate, nix, script, diagnostic in (
+            ('parse', 'let\n', shell, 'syntax error'),
+            ('fmt-check', '{a=1;}\n', shell, 'not formatted'),
+            ('lint', 'let\n  unused = 1;\nin\n{ }\n', shell, 'Unused'),
+            ('shell-check', '{ }\n', shell + 'echo $1\n', 'SC2086'),
+        ):
+            with self.subTest(gate=gate):
+                self.track('example.nix', nix)
+                self.track('example.sh', script)
+                failure = self.check(gate, error=diagnostic)
+                result = self.just('static')
+                self.assertEqual(result.returncode, failure.returncode, result)
+                self.assertEqual(result.stderr, failure.stderr)
+                self.assertEqual(result.stdout, completed)
+            completed += f'{gate}: 1 files checked\n'
+
     def test_zero_exit_without_completion(self):
         self.track('good.nix', '{ }\n')
         self.track('good.sh', 'true\n')
-        for recipe in (*NIX, 'shell-check'):
+        for recipe in (*NIX, 'shell-check', 'static'):
+            gate = 'parse' if recipe == 'static' else recipe
             # Even printing the correct name on stdout is not an acknowledgement.
-            for command, output in (('true', ''), ('echo', recipe + '\n')):
+            for command, output in (('true', ''), ('echo', gate + '\n')):
                 with self.subTest(recipe=recipe, command=command):
                     result = self.just('--set', 'm1', command, recipe)
                     self.assertEqual(result.stdout, output)
                     self.assertEqual(result.returncode, 1, result)
-                    self.assertIn(f'recipe `{recipe}` failed on line', result.stderr)
+                    self.assertIn(f'recipe `{gate}` failed on line', result.stderr)
 
 
 if __name__ == '__main__':
