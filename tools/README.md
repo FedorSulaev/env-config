@@ -68,6 +68,16 @@ spaces and tabs only. Through the command, use ASCII letters, digits and
 quotes, escapes and expansions fail. Arguments after the command do not
 select a shell. Shell fragments embedded in Nix are not separate files.
 
+## Static check regression tests
+
+Run `./tools/run python3 -I -B tools/test_static.py -v` on Linux with Git,
+Bash and sh on PATH. The tests copy the justfile and Python runner into
+temporary Git repositories with no commits. They exercise the recipes on
+synthetic inputs, including expected failures. Only the completion test
+overrides the fixture's `m1` command with `true` or `echo` to simulate a
+successful exit without acknowledgement. No host configuration or bootstrap
+script is needed.
+
 ## Tool versions
 
 To inspect the selected package versions, including statix (no `--version`):

@@ -1,0 +1,154 @@
+"""Exercise the real just recipes under ./tools/run, without a commit or flake."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).absolute().parents[1]
+NIX = ('parse', 'fmt-check', 'lint')
+
+
+class StaticChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='static checks ')
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name) / 'repo'
+        (self.repo / 'tools').mkdir(parents=True)
+        self.env = dict(PATH=os.environ['PATH'], HOME=tmp.name, TMPDIR=tmp.name,
+                        GIT_CONFIG_NOSYSTEM='1', LC_ALL='C')
+        self.assertFalse((ROOT / 'tools').is_symlink())
+        for name in ('justfile', 'tools/m1.py', 'tools/m1_common.py', 'tools/m1_static.py'):
+            src = ROOT / name
+            self.assertFalse(src.is_symlink())
+            shutil.copyfile(src, self.repo / name)
+        self.git('init', '-q', '--template=')
+
+    def git(self, *args, data=None):
+        return subprocess.run(
+            ['git', *args], cwd=self.repo, env=self.env, input=data, text=True,
+            stdout=subprocess.PIPE, check=True, timeout=10,
+        ).stdout.strip()
+
+    def track(self, name, contents):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+        self.git('add', '--', name)
+        return path
+
+    def just(self, *args):
+        result = subprocess.run(
+            ['just', *args], cwd=self.repo, env=self.env,
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertFalse((self.repo / 'ran').exists(), 'executed a shell input')
+        return result
+
+    def check(self, recipe, *, count=None, error=None):
+        result = self.just(recipe)
+        if error is not None:
+            self.assertNotEqual(result.returncode, 0, result)
+            self.assertIn(error, result.stderr, result)
+            self.assertEqual(result.stdout, '')
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr, '')
+            self.assertEqual(result.stdout, f'{recipe}: {count} files checked\n')
+        return result
+
+    def test_no_matching_inputs(self):
+        self.track('README.md', 'text\n')
+        (self.repo / 'untracked.nix').write_text('{ }\n')
+        (self.repo / 'untracked.sh').write_text('true\n')
+        for recipe in NIX:
+            self.check(recipe, error='no tracked Nix files')
+        self.check('shell-check', error='no tracked shell files')
+
+    def test_strict_nix(self):
+        self.track('good.nix', '{ }\n')
+        name = 'dir with spaces/.x.nix'
+        hidden = self.track(name, '{ }\n')
+        for recipe in NIX:
+            self.check(recipe, count=2)
+        for recipe, contents, diagnostic in (
+            ('parse', 'let', 'syntax error'),
+            ('fmt-check', '{a=1;}', 'not formatted'),
+            ('lint', 'x: { x = x; }', 'manual_inherit'),
+            ('lint', 'let unused = 1; in {}', 'Unused'),
+        ):
+            with self.subTest(recipe=recipe, diagnostic=diagnostic):
+                hidden.write_text(contents + '\n')  # Index selects paths, not bytes.
+                self.check(recipe, error=diagnostic)
+                self.git('add', '--', name)
+                self.check(recipe, error=diagnostic)
+                self.track(name, '{ }\n')
+
+    def test_literal_dot_nix(self):
+        self.track('good.nix', '{ }\n')
+        for name in ('.nix', 'nested/.nix'):
+            self.track(name, '{ }\n')
+            self.check('lint', error=f'statix skips files named .nix; rename {name!r}')
+            self.git('rm', '--cached', '--', name)
+        self.check('lint', count=1)
+
+    def test_unmerged_paths(self):
+        self.track('example.nix', '{ }\n')
+        self.track('README.md', 'text\n')
+        for name in ('README.md', 'example.nix'):
+            blob = self.git('hash-object', name)
+            self.git('update-index', '--index-info', data=(
+                f'0 {"0" * len(blob)}\t{name}\n'
+                f'100644 {blob} 2\t{name}\n100644 {blob} 3\t{name}\n'
+            ))
+            stages = self.git('ls-files', '-u', '--', name).splitlines()
+            self.assertEqual([row.split()[2] for row in stages], ['2', '3'])
+            for recipe in NIX:
+                if name == 'README.md':
+                    self.check(recipe, count=1)
+                else:
+                    self.check(recipe, error='duplicate tracked Nix path')
+            self.git('add', '--', name)
+        for recipe in NIX:
+            self.check(recipe, count=1)
+
+    def test_shell_selection_and_dialect(self):
+        self.track('fragment.sh', 'arr=(one); echo "${arr[0]}"; : > ran\n')
+        self.track('ignore', '#!/usr/bin/env python3 bash\nif then\n')
+        hook = self.track('dir/.hook', '#!/usr/bin/env bash\n: > ran\n')
+        hook.chmod(0o700)
+        self.check('shell-check', count=2)
+        for command, shell in (('/bin/bash', 'bash'), ('/usr/bin/env -S -- X=1 sh', 'sh')):
+            hook.write_text(f'#!{command}\nif then\n')
+            failure = self.check('shell-check', error=f"('{shell}', '-n', './dir/.hook'): exit")
+            self.assertIn('syntax error', failure.stderr.lower())
+        hook.write_text('#!/bin/sh\n[[ -f foo ]]\n')
+        self.check('shell-check', error='SC3010')
+        hook.write_text('#!/usr/bin/env bash\necho $1\n')
+        self.check('shell-check', error='SC2086')
+
+    def test_missing_or_unsupported_interpreter(self):
+        self.track('good.bash', 'true\n')
+        for command in ('', '/bin/', '/usr/bin/env', '/usr/bin/env -S -- X=1',
+                        '/usr/bin/env -u X sh', '/usr/bin/env "sh"'):
+            with self.subTest(command=command):
+                self.track('.hook', f'#!{command}\ntrue\n')
+                self.check('shell-check', error="shebang: '.hook'")
+
+    def test_zero_exit_without_completion(self):
+        self.track('good.nix', '{ }\n')
+        self.track('good.sh', 'true\n')
+        for recipe in (*NIX, 'shell-check'):
+            # Even printing the correct name on stdout is not an acknowledgement.
+            for command, output in (('true', ''), ('echo', recipe + '\n')):
+                with self.subTest(recipe=recipe, command=command):
+                    result = self.just('--set', 'm1', command, recipe)
+                    self.assertEqual(result.stdout, output)
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertIn(f'recipe `{recipe}` failed on line', result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()
