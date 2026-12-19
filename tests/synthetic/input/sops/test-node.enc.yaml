@@ -1,0 +1,5 @@
+{
+  "ddns_env": "INERT",
+  "nextcloud_env": "INERT",
+  "hermes_env": "INERT"
+}

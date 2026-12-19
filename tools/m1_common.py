@@ -24,7 +24,7 @@ def emit(data, fd=1):
         data = data[n:]
 
 
-def capture(*cmd, env=None):
+def run_process(*cmd, env=None):
     with sp.Popen(cmd, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE,
                   start_new_session=True) as proc:
         try:
@@ -37,13 +37,18 @@ def capture(*cmd, env=None):
             if isinstance(exc, sp.TimeoutExpired):
                 raise Failure(f'timed out: {cmd[0]}') from exc
             raise
-        emit(err, 2)
-        if proc.returncode or err:
-            if cmd[0] not in ('git', 'nix-instantiate'):
-                emit(out, 2)
-            reason = f'exit {proc.returncode}' if proc.returncode else 'unexpected stderr'
-            raise Failure(f'{cmd!r}: {reason}')
-        return out
+        return sp.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def capture(*cmd, env=None):
+    result = run_process(*cmd, env=env)
+    emit(result.stderr, 2)
+    if result.returncode or result.stderr:
+        if cmd[0] not in ('git', 'nix-instantiate'):
+            emit(result.stdout, 2)
+        reason = f'exit {result.returncode}' if result.returncode else 'unexpected stderr'
+        raise Failure(f'{cmd!r}: {reason}')
+    return result.stdout
 
 
 def tracked():
