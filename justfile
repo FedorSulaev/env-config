@@ -22,6 +22,9 @@ lint:
 shell-check:
   @exec 3>&1; ok=$({{m1}} shell-check 4>&1 >&3) && test "$ok" = shell-check
 
+# Run all four read-only checks, stopping at the first failure
+static: parse fmt-check lint shell-check
+
 update:
   nix flake update
 
