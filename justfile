@@ -18,6 +18,10 @@ fmt-check:
 lint:
   @exec 3>&1; ok=$({{m1}} lint 4>&1 >&3) && test "$ok" = lint
 
+# Check shell syntax and lint without running the scripts
+shell-check:
+  @exec 3>&1; ok=$({{m1}} shell-check 4>&1 >&3) && test "$ok" = shell-check
+
 update:
   nix flake update
 
