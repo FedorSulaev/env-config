@@ -104,6 +104,34 @@ by fallback. For any lock change, review the ordered allowlist, edges, pins,
 NixVirt mirror and serialized output together before updating either SHA-256
 and the regression expectation. Do not regenerate digests on failure.
 
+## Prepare a disposable public store (Linux)
+
+Apply the lock check and trust requirements above **before either command**.
+Use warm launcher tools, no credentials or credential descriptors, and an
+absolute `TMPDIR` you own (mode 0700, several GiB free). Use a stable, private
+scratch tree outside the checkout with no other writers or indirect paths.
+Only ASCII letters, digits, `_`, `-` and `.` in path components; no `.` or
+`..` components. The store must be a **new immediate child** of `TMPDIR`.
+
+```sh
+./tools/run python3 -I -B tools/test_prepare.py -v        # offline controls
+./tools/run python3 -I -B tools/prepare.py "$TMPDIR/store" # network required
+```
+
+Preparation requests only the 16 reviewed revisions over HTTPS from
+`codeload.github.com`. Each request must return 200 directly (no redirects
+or retries; 256 MiB compressed limit, 30 s socket timeout, 120 s total per
+archive). Run as a separate process: the CLI resets and unblocks `SIGALRM`
+so expiry terminates it even if the caller ignores or blocks that signal.
+Nix runs offline against private temporary files and a diverted
+local store (120 s per command). It checks unpacked hashes, exact paths,
+local inventory and contents without executing the sources. Require exit 0,
+empty output and a direct, empty `.fixture-store` file with one link inside
+the destination. A pending name or two links means incomplete. Never resume,
+reuse on failure or treat the marker as protection against later changes.
+Discard only your own scratch after confirming ownership and that all users
+have exited. The command does not clean up, including on failure.
+
 ## Tool versions
 
 To inspect the selected package versions, including statix (no `--version`):
