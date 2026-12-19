@@ -8,15 +8,15 @@ m1 := '''python3 -I -B -c 'import sys; sys.path.insert(0, "tools"); import m1; m
 
 # Parse tracked Nix files without evaluation
 parse:
-  @exec 3>&1; ok=$({{m1}} static parse 4>&1 >&3) && test "$ok" = parse
+  @exec 3>&1; ok=$({{m1}} parse 4>&1 >&3) && test "$ok" = parse
 
 # Check Nix formatting without rewriting sources
 fmt-check:
-  @exec 3>&1; ok=$({{m1}} static fmt-check 4>&1 >&3) && test "$ok" = fmt-check
+  @exec 3>&1; ok=$({{m1}} fmt-check 4>&1 >&3) && test "$ok" = fmt-check
 
 # Check Nix with statix and deadnix
 lint:
-  @exec 3>&1; ok=$({{m1}} static lint 4>&1 >&3) && test "$ok" = lint
+  @exec 3>&1; ok=$({{m1}} lint 4>&1 >&3) && test "$ok" = lint
 
 update:
   nix flake update

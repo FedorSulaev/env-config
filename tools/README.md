@@ -44,13 +44,12 @@ recipe overrides or inherited credentials. Each recipe requires both a zero
 exit and the requested name on a fresh pipe from the pinned Python process.
 Ordinary output alone does not count as completion.
 
-Syntax errors always fail `parse`. Formatting and lint print existing debt but
-allow it only on byte-identical files at the same path in the fixed Git base
-`4286b1350c4716de98d58fd0720220ecb1dd55b5`. Use a checkout containing that
-commit and its trees; a missing base is an error. A touched or renamed file
-must pass in full, even if some diagnostics predate the change. Summaries
-count failing tool/file pairs, not individual warnings. Recheck the debt with
-the same tools when reviewing a pin or lint configuration change.
+Every tracked Nix file must pass, including unchanged files. No Git history
+is needed. Missing files, symlinks in their paths, an empty Nix file list,
+tool errors and diagnostics all fail the recipe. Since statix silently skips
+files named exactly `.nix`, `lint` rejects that name in any directory. Other
+hidden names such as `.example.nix` are checked normally. Successful recipes
+report the number of files checked. These checks do not evaluate or build a host.
 
 ## Tool versions
 
