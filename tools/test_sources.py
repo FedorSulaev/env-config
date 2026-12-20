@@ -13,7 +13,7 @@ import sources
 
 
 SCRIPT = Path('tools/sources.py').absolute()
-EXPECTED = '0f45eddf61db55c1bb17be52a2cdbe5fd83d9961a2a2000c3dbc0a9a477d08eb'
+EXPECTED = 'bfadba02dae8c4fd818e8c4eaac0e703d2963c9f2cbbfaf049d0d2f89090c66b'
 
 
 class Sources(unittest.TestCase):
