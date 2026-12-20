@@ -43,6 +43,7 @@ assert !(builtins ? currentTime);
 assert builtins.elem target [
   "DevDsk"
   "stonebark"
+  "stonebark-hosts"
   "iso"
   "breezora"
 ];
@@ -91,6 +92,7 @@ assert builtins.elem target [
       {
         DevDsk = home.activationPackage;
         stonebark = stone.system.build.toplevel;
+        stonebark-hosts = stone.environment.etc.hosts.source;
         iso = iso.system.build.isoImage;
         breezora = mac.system;
       }
@@ -104,6 +106,8 @@ assert builtins.elem target [
       else
         "x86_64-linux";
     tls = stone.services.nginx.virtualHosts."budget.example.invalid".forceSSL;
+    budget = builtins.head (checked.nixpkgs.lib.splitString "\n" stone.networking.extraHosts);
+    expectedBudget = "${if negative then "192.0.2.21" else "192.0.2.10"} budget.example.invalid";
   in
   assert
     if target == "DevDsk" then
@@ -127,6 +131,16 @@ assert builtins.elem target [
         iso.isoImage.squashfsCompression == compression
         || throw "iso: expected ${compression}, got ${iso.isoImage.squashfsCompression}"
       )
+    else if target == "stonebark-hosts" then
+      stone.hostSpec.hostName == "test-node"
+      && stone.networking.hostName == "test-node"
+      && (budget == expectedBudget || throw "stonebark-hosts: expected ${expectedBudget}, got ${budget}")
+      &&
+        stone.networking.extraHosts == ''
+          192.0.2.10 budget.example.invalid
+          192.0.2.10 files.example.invalid
+          192.0.2.10 agent.example.invalid
+        ''
     else
       stone.hostSpec.hostName == "test-node"
       && stone.services.nginx.enable
@@ -142,5 +156,9 @@ assert builtins.elem target [
   {
     inherit target;
     inherit (drv) system drvPath;
+  }
+  // checked.nixpkgs.lib.optionalAttrs (target == "stonebark-hosts") {
+    output = drv.outPath;
+    inherit (outputs.nixosConfigurations.stonebark.pkgs) stdenvNoCC getent;
   }
 )
