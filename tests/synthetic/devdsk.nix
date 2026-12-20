@@ -44,6 +44,7 @@ assert builtins.elem target [
   "DevDsk"
   "stonebark"
   "iso"
+  "breezora"
 ];
 (import ./with-input.nix) (edges graph.root) (
   checked:
@@ -58,6 +59,26 @@ assert builtins.elem target [
     };
     home = outputs.homeConfigurations.DevDsk;
     stone = outputs.nixosConfigurations.stonebark.config;
+    mac = outputs.darwinConfigurations.breezora.extendModules {
+      modules = [
+        ({ lib, config, ... }: {
+          config.home-manager.sharedModules = [
+            {
+              home.username = lib.mkForce checked.env-secrets.breezora.username;
+              home.homeDirectory = lib.mkForce config.hostSpec.home;
+            }
+          ];
+          # Keep the declared list. The unfilled control gets no builder default.
+          options.nix.buildMachines = lib.mkOption {
+            type = lib.types.listOf (
+              lib.types.submodule {
+                config = lib.optionalAttrs (!negative) { hostName = lib.mkDefault "builder.example.invalid"; };
+              }
+            );
+          };
+        })
+      ];
+    };
     iso =
       (outputs.nixosConfigurations.iso.extendModules {
         modules = [
@@ -71,10 +92,17 @@ assert builtins.elem target [
         DevDsk = home.activationPackage;
         stonebark = stone.system.build.toplevel;
         iso = iso.system.build.isoImage;
+        breezora = mac.system;
       }
       .${target};
     inherit (home.config) programs;
-    expected = if target == "DevDsk" && negative then "wrong-platform" else "x86_64-linux";
+    expected =
+      if target == "breezora" then
+        "aarch64-darwin"
+      else if target == "DevDsk" && negative then
+        "wrong-platform"
+      else
+        "x86_64-linux";
     tls = stone.services.nginx.virtualHosts."budget.example.invalid".forceSSL;
   in
   assert
@@ -83,6 +111,14 @@ assert builtins.elem target [
       && programs.tmux.prefix == "C-s"
       && programs.home-manager.enable
       && programs.direnv.nix-direnv.enable
+    else if target == "breezora" then
+      mac.config.hostSpec.hostName == "test-mac"
+      && mac.config.hostSpec.home == "/Users/fixturemac"
+      && mac.config.home-manager.useGlobalPkgs
+      && builtins.length mac.config.nix.buildMachines == 1
+      && (negative || (builtins.head mac.config.nix.buildMachines).hostName == "builder.example.invalid")
+      && mac.config.nix.distributedBuilds
+      && mac.config.system.stateVersion == 5
     else if target == "iso" then
       iso.services.qemuGuest.enable
       && builtins.elem 52222 iso.services.openssh.ports

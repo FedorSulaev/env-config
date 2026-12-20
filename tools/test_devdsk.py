@@ -139,13 +139,49 @@ class DevDsk(unittest.TestCase):
             with self.assertRaises(d.Failure):
                 d.record(store, data, 'iso')
 
+    def test_breezora_record(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            store = Path(tmp)
+            path = '/nix/store/' + '0' * 32 + '-darwin-system-26.11.4748a9b.drv'
+            data = ('{"drvPath":"' + path + '","system":"aarch64-darwin","target":"breezora"}\n').encode()
+            drv = store / path[1:]
+            drv.parent.mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                d.record(store, data, 'breezora')
+            drv.touch()
+            with self.assertRaises(d.Failure):
+                d.record(store, data, 'breezora')
+            drv.write_bytes(b'local')
+            self.assertEqual(d.record(store, data, 'breezora'), data)
+            for bad in (data * 2, data[:-1], data.replace(b'breezora', b'iso'),
+                        data.replace(b'aarch64-darwin', b'x86_64-linux'), data.replace(b'4748a9b', b'bad'),
+                        data.replace(b'{', b'{"system":"aarch64-darwin",')):
+                with self.subTest(bad=bad), self.assertRaises(d.Failure):
+                    d.record(store, bad, 'breezora')
+            for target, name in (('DevDsk', b'home-manager-generation'),
+                                 ('stonebark', b'nixos-system-test-node-26.11.20261220.054708a'),
+                                 ('iso', b'nixos-minimal-26.11.20261220.054708a-x86_64-linux.iso')):
+                linux = data.replace(b'darwin-system-26.11.4748a9b', name)
+                with self.assertRaises(d.Failure):
+                    d.record(store, linux, 'breezora')
+                with self.assertRaises(d.Failure):
+                    d.record(store, linux.replace(b'breezora', target.encode()), target)
+            alias = store / 'alias'
+            alias.hardlink_to(drv)
+            with self.assertRaises(d.Failure):
+                d.record(store, data, 'breezora')
+            drv.unlink()
+            drv.symlink_to(alias)
+            with self.assertRaises(d.Failure):
+                d.record(store, data, 'breezora')
+
     def test_iso_warning(self):
         warning = d.ISO_WARNING
         self.assertIn(b"The user 'root' has multiple", warning)
         self.assertIn(b'users.users."root".hashedPassword: "!"', warning)
         result = subprocess.CompletedProcess([], 0, b'output', warning)
         self.assertEqual(d.positive(result, 'iso'), b'output')
-        for target in ('DevDsk', 'stonebark'):
+        for target in ('DevDsk', 'stonebark', 'breezora'):
             with self.assertRaises(d.Failure):
                 d.positive(result, target)
         for bad in (b'', warning[:-1], warning * 2, warning + b'unrelated\n', b'unrelated\n' + warning,
@@ -189,6 +225,24 @@ class DevDsk(unittest.TestCase):
             with self.assertRaises(d.Failure):
                 d.rejected(subprocess.CompletedProcess([], code, out, error))
 
+    def test_breezora_unfilled(self):
+        error = (b'@nix {"action":"msg","level":0,"msg":"error","line":null,"column":null,"file":null,'
+                 b'"raw_msg":"The option `nix.buildMachines.\\"[definition 1-entry 1]\\".hostName\' was accessed '
+                 b'but has no value defined. Try setting the option."}\n')
+
+        def check(err, code=1, out=b''):
+            return d.rejected(subprocess.CompletedProcess([], code, out, err), 'breezora')
+
+        self.assertTrue(check(error))
+        for bad in (b'', error[:-1], error * 2, error + d.ISO_WARNING, error + b'@nix {bad}\n',
+                    error.replace(b'entry 1', b'entry 2'), error.replace(b'hostName', b'system'),
+                    error.replace(b'"level":0', b'"level":false'), error.replace(b'{', b'{"level":0,')):
+            with self.subTest(bad=bad), self.assertRaises((d.Failure, ValueError)):
+                check(bad)
+        for code, out in ((0, b''), (2, b''), (1, b'output')):
+            with self.assertRaises(d.Failure):
+                check(error, code, out)
+
     def test_snapshot(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
             src = Path(tmp) / 'source'
@@ -225,6 +279,32 @@ class DevDsk(unittest.TestCase):
                 with patch.object(d, 'tracked', return_value=sorted(set(d.tracked()) - {str(name)})), \
                         self.assertRaises(d.Failure):
                     d.snapshot(Path(tmp) / 'missing', b'{}', 'stonebark')
+
+    def test_breezora_snapshot(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            src = Path(tmp) / 'mac'
+            d.snapshot(src, b'{}', 'breezora')
+            modules = 'hosts/common/home-manager/modules/'
+            required = {
+                'hosts/breezora/breezora.nix', 'hosts/breezora/breezora-home-manager.nix',
+                'common/utility/host-spec.nix', modules + 'alacritty.toml',
+                modules + 'tmux-module/tmux-breezora.nix',
+                modules + 'tmux-module/tmux-session-envconfig.sh',
+                modules + 'tmux-module/tmux-session-selfhost.sh',
+            }
+            shared = {p for p in d.tracked() if p.startswith('hosts/common/home-manager/')
+                      and p.endswith(('.nix', '.lua')) and not p.endswith('/tmux-dev-dsk.nix')}
+            self.assertEqual({str(p.relative_to(src)) for p in src.rglob('*') if p.is_file()}, {
+                'flake.nix', 'modules/flake-compat.nix', 'modules/shared/lib.nix',
+                'tests/synthetic/devdsk.nix', 'tests/synthetic/public.json', *map(str, d.FILES),
+                *shared, *required,
+            })
+            self.assertNotIn(b'inputs =', (src / 'flake.nix').read_bytes())
+            paths = set(d.tracked())
+            for name in (*required, *d.FILES):
+                with patch.object(d, 'tracked', return_value=sorted(paths - {str(name)})), \
+                        self.assertRaises(d.Failure):
+                    d.snapshot(Path(tmp) / 'missing', b'{}', 'breezora')
 
     def test_iso_snapshot(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
@@ -283,10 +363,11 @@ class DevDsk(unittest.TestCase):
 
     def test_target_selection(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
-            for target in ('stonebark', 'DevDsk', 'iso', 'ISO', '', 'stonebark; abort'):
+            valid = ('stonebark', 'DevDsk', 'iso', 'breezora')
+            for target in (*valid, 'ISO', '', 'stonebark; abort', 'Breezora', 'breezora-unfilled'):
                 result = subprocess.run([sys.executable, '-I', '-B', 'tools/devdsk.py', tmp + '/missing', target],
                                         env=dict(os.environ, TMPDIR=tmp), capture_output=True, timeout=15)
-                expected = (b'invalid prepared store\n' if target in ('DevDsk', 'stonebark', 'iso')
+                expected = (b'invalid prepared store\n' if target in valid
                             else b'unsupported target\n')
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b'', expected))
             self.assertEqual(os.listdir(tmp), [])
