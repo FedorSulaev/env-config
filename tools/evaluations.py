@@ -14,9 +14,14 @@ from m1_common import Failure, emit, require, run_process
 from test_synthetic import MARKER, tool
 
 
-def child(script, *args, root):
+TARGETS = ('DevDsk', 'stonebark', 'iso', 'breezora')
+
+
+def child(script, *args, root, timeout=600):
     result = run_process(sys.executable, '-I', '-B', f'tools/{script}.py', *args,
-                         env=dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root)), timeout=600)
+                         env=dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root)), timeout=timeout)
+    if script == 'prepare' and result.stderr == b'archive HTTP 429\n':
+        raise Failure('archive HTTP 429')
     require(result.returncode == 0 and not result.stderr, f'{script} failed')
     return result.stdout
 
@@ -39,6 +44,18 @@ def writable_dirs(path):
                 writable_dirs(entry.path)
 
 
+def cleanup(root, before):
+    idle()
+    require(os.path.samestat(before, root.lstat()) and shutil.rmtree.avoids_symlink_attacks,
+            'unsafe cleanup')
+    mounts = Path('/proc/self/mountinfo').read_bytes()
+    require(mounts.endswith(b'\n') and all(not Path(os.fsdecode(line.split()[4])).is_relative_to(root)
+            for line in mounts.splitlines()), 'unexpected scratch mount')
+    writable_dirs(root)
+    shutil.rmtree(root)
+    require(root.name not in os.listdir(root.parent), 'incomplete cleanup')
+
+
 def evaluate(store, target):
     root = Path(tempfile.mkdtemp(prefix='evaluation.', dir=store.parent))
     try:
@@ -48,12 +65,7 @@ def evaluate(store, target):
         require((copy.returncode, copy.stdout, copy.stderr) == (0, b'', b''), 'copy failed')
         idle()
         data = devdsk.record(view, child('devdsk', view, target, root=root), target)
-        idle()
-        require(os.path.samestat(before, root.lstat()) and shutil.rmtree.avoids_symlink_attacks,
-                'unsafe cleanup')
-        writable_dirs(root)
-        shutil.rmtree(root)
-        require(root.name not in os.listdir(store.parent), 'incomplete cleanup')
+        cleanup(root, before)
         return data
     except BaseException:
         emit(f'{target}: check retained scratch {root}\n', 2)
@@ -72,15 +84,19 @@ def state(path, objects):
                 require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, 'unsafe store state')
 
 
+def subreaper():
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    require(ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0, 'need PR_SET_CHILD_SUBREAPER')
+
+
 def check(name):
     store = devdsk.prepared(name)
     state(store, store / 'nix/store')
-    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
-    require(ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) == 0, 'need PR_SET_CHILD_SUBREAPER')
+    subreaper()
     require(child('test_synthetic', root=store.parent) == MARKER, 'incomplete schema test')
     idle()
     records = []
-    for target in ('DevDsk', 'stonebark', 'iso', 'breezora'):
+    for target in TARGETS:
         line = evaluate(store, target)
         require(line.count(b'\n') == 1 and line.endswith(b',"target":"' + target.encode() + b'"}\n'),
                 f'incomplete {target} evaluation')

@@ -3,7 +3,14 @@ import os
 import sys
 
 from m1_common import Failure, emit, require
-from m1_static import check
+import m1_static
+
+
+def check(mode):
+    if mode in ('evaluation', 'linux-integration', 'check'):
+        import m1_systems
+        return m1_systems.check(mode)
+    return m1_static.check(mode)
 
 
 def recipe(mode):

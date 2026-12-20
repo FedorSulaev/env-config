@@ -25,6 +25,18 @@ shell-check:
 # Run all four read-only checks, stopping at the first failure
 static: parse fmt-check lint shell-check
 
+# Evaluate all four synthetic system outputs
+evaluation:
+  @exec 3>&1; ok=$({{m1}} evaluation 4>&1 >&3) && test "$ok" = evaluation
+
+# Build and query the synthetic Stonebark hosts file
+linux-integration:
+  @exec 3>&1; ok=$({{m1}} linux-integration 4>&1 >&3) && test "$ok" = linux-integration
+
+# Run static first, then both system gates from one fresh preparation
+check: static
+  @exec 3>&1; ok=$({{m1}} check 4>&1 >&3) && test "$ok" = check
+
 update:
   nix flake update
 

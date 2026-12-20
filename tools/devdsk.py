@@ -75,7 +75,7 @@ def isolated(store, home, *cmd, source=None):
     return result
 
 
-def record(store, data, target='DevDsk'):
+def derivation(data, target):
     names = {
         'breezora': rb'darwin-system-[0-9]{2}\.[0-9]{2}\.[0-9a-f]{7}',
         'DevDsk': rb'home-manager-generation',
@@ -93,7 +93,11 @@ def record(store, data, target='DevDsk'):
     match = re.fullmatch(rb'\{"drvPath":"(' + PREFIX + names[target] + rb'\.drv)",' + extra +
                          rb'"system":"' + system + rb'","target":"' + target.encode() + rb'"\}\n', data)
     require(match, f'unexpected {target} result')
-    path = store / match[1][1:].decode()
+    return match[1][1:].decode()
+
+
+def record(store, data, target='DevDsk'):
+    path = store / derivation(data, target)
     regular(path)
     info = path.lstat()
     require(info.st_size and info.st_nlink == 1, 'invalid local derivation')
