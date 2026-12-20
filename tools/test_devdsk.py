@@ -1,4 +1,4 @@
-"""Controls for the offline DevDsk evaluator. No network or real inputs."""
+"""Controls for offline DevDsk and Stonebark evaluation. No network or real inputs."""
 import os
 from pathlib import Path
 import subprocess
@@ -86,6 +86,36 @@ class DevDsk(unittest.TestCase):
                 with self.subTest(bad=bad), self.assertRaises((ValueError, d.Failure, OSError)):
                     d.record(store, bad)
 
+    def test_stonebark_record(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            store = Path(tmp)
+            path = '/nix/store/' + '0' * 32 + '-nixos-system-test-node-26.11.20261220.054708a.drv'
+            data = ('{"drvPath":"' + path + '","system":"x86_64-linux","target":"stonebark"}\n').encode()
+            drv = store / path[1:]
+            drv.parent.mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                d.record(store, data, 'stonebark')
+            drv.touch()
+            with self.assertRaises(d.Failure):
+                d.record(store, data, 'stonebark')
+            drv.write_bytes(b'local')
+            self.assertEqual(d.record(store, data, 'stonebark'), data)
+            with self.assertRaises(d.Failure):
+                d.record(store, data)
+            for bad in (data * 2, data[:-1], data.replace(b'stonebark', b'DevDsk'),
+                        data.replace(b'x86_64', b'aarch64'), data.replace(b'test-node', b'other'),
+                        data.replace(b'{', b'{"target":"stonebark",')):
+                with self.subTest(bad=bad), self.assertRaises(d.Failure):
+                    d.record(store, bad, 'stonebark')
+            alias = store / 'alias'
+            alias.hardlink_to(drv)
+            with self.assertRaises(d.Failure):
+                d.record(store, data, 'stonebark')
+            drv.unlink()
+            drv.symlink_to(alias)
+            with self.assertRaises(d.Failure):
+                d.record(store, data, 'stonebark')
+
     def test_diagnostic(self):
         start = b'@nix {"action":"start","level":3,"id":1,"parent":0,"text":"work","type":0}\n'
         stop = b'@nix {"action":"stop","id":1}\n'
@@ -94,6 +124,14 @@ class DevDsk(unittest.TestCase):
         pair = start + stop
         result = subprocess.CompletedProcess([], 1, b'', pair + pair + error)
         self.assertTrue(d.rejected(result))
+        tls = error.replace(b'DevDsk: expected wrong-platform, got x86_64-linux',
+                            b'stonebark: expected forceSSL=false, got true')
+        stone = subprocess.CompletedProcess([], 1, b'', pair + tls)
+        self.assertTrue(d.rejected(stone, 'stonebark'))
+        with self.assertRaises(d.Failure):
+            d.rejected(stone)
+        with self.assertRaises(d.Failure):
+            d.rejected(result, 'stonebark')
         for bad in (b'', pair, pair + error[:-1], start + error, stop + error, start + start + stop + error,
                     pair + error * 2, pair + error.replace(b'wrong-platform', b'other'),
                     error.replace(b'"level":0', b'"level":false'), error.replace(b'{', b'{"level":0,'),
@@ -114,6 +152,32 @@ class DevDsk(unittest.TestCase):
             self.assertFalse(list(src.rglob('*.lock')) + list(src.rglob('*.pub')))
             for name in d.FILES:
                 self.assertEqual((src / name).read_bytes(), name.read_bytes())
+
+    def test_target_snapshots(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            home, stone = Path(tmp) / 'home', Path(tmp) / 'stone'
+            d.snapshot(home, b'{}')
+            d.snapshot(stone, b'{}', 'stonebark')
+            def names(root):
+                return {str(p.relative_to(root)) for p in root.rglob('*') if p.is_file()}
+
+            self.assertEqual(names(home) - names(stone), {
+                'hosts/dev-dsk/dev-dsk-home-manager.nix',
+                'hosts/common/home-manager/modules/tmux-module/tmux-dev-dsk.nix',
+            })
+            self.assertEqual(names(stone) - names(home), {
+                'common/utility/host-spec.nix', 'hosts/common/disks/host-disk.nix',
+                'hosts/common/home-manager/modules/alacritty-gnome.toml',
+                'hosts/stonebark/stonebark.nix', 'hosts/stonebark/stonebark-home.nix',
+                'hosts/stonebark/hermes.nix', 'hosts/stonebark/hardware-configuration.nix',
+                'hosts/stonebark/libvirt/pools.nix',
+            })
+            self.assertNotIn(b'inputs =', (stone / 'flake.nix').read_bytes())
+            self.assertFalse(list(stone.rglob('*.lock')) + list(stone.rglob('*.pub')))
+            for name in d.FILES:
+                with patch.object(d, 'tracked', return_value=sorted(set(d.tracked()) - {str(name)})), \
+                        self.assertRaises(d.Failure):
+                    d.snapshot(Path(tmp) / 'missing', b'{}', 'stonebark')
 
     def test_isolation(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
@@ -148,6 +212,16 @@ class DevDsk(unittest.TestCase):
                                     env=dict(os.environ, TMPDIR=tmp), capture_output=True, timeout=15)
             self.assertEqual((result.returncode, result.stdout, result.stderr),
                              (1, b'', b'invalid prepared store\n'))
+            self.assertEqual(os.listdir(tmp), [])
+
+    def test_target_selection(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            for target in ('stonebark', 'DevDsk', 'iso', '', 'stonebark; abort'):
+                result = subprocess.run([sys.executable, '-I', '-B', 'tools/devdsk.py', tmp + '/missing', target],
+                                        env=dict(os.environ, TMPDIR=tmp), capture_output=True, timeout=15)
+                expected = (b'invalid prepared store\n' if target in ('DevDsk', 'stonebark')
+                            else b'unsupported target\n')
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b'', expected))
             self.assertEqual(os.listdir(tmp), [])
 
 
