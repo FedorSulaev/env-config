@@ -1,0 +1,155 @@
+"""Controls for the offline DevDsk evaluator. No network or real inputs."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+sys.path.insert(0, 'tools')
+import devdsk as d
+
+
+class DevDsk(unittest.TestCase):
+    def test_paths_and_marker(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            with patch.dict(os.environ, TMPDIR=tmp):
+                store = Path(tmp) / 'store'
+                store.mkdir(mode=0o700)
+                marker = store / '.fixture-store'
+                marker.touch()
+                db = store / 'nix/var/nix/db/db.sqlite'
+                db.parent.mkdir(parents=True)
+                db.write_bytes(b'fixture')
+                (store / 'nix/store').mkdir()
+                self.assertEqual(d.prepared(str(store)), store)
+                link = store / 'other'
+                link.hardlink_to(db)
+                with self.assertRaises(d.Failure):
+                    d.prepared(str(store))
+                link.unlink()
+                (Path(tmp) / 'link').symlink_to(store)
+                for name in ('link', './store', 'store/../store', 'store/', 'store?x', 'store:'):
+                    with self.subTest(name=name), self.assertRaises(d.Failure):
+                        d.prepared(tmp + '/' + name)
+                pending = store / '.fixture-store.pending'
+                pending.touch()
+                with self.assertRaises(d.Failure):
+                    d.prepared(str(store))
+                pending.unlink()
+                (store / 'alias').hardlink_to(marker)
+                with self.assertRaises(d.Failure):
+                    d.prepared(str(store))
+
+    def test_inventory(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            store = Path(tmp)
+            public = store / 'nix/store/source'
+            public.mkdir(parents=True)
+            links = public.parent / '.links'
+            links.mkdir()
+            pins = {'/nix/store/source': 'hash'}
+            d.inventory(store, pins)
+            unknown = public.parent / 'unexpected'
+            unknown.touch()
+            with self.assertRaises(d.Failure):
+                d.inventory(store, pins)
+            unknown.unlink()
+            public.rmdir()
+            public.symlink_to(links)
+            with self.assertRaises(d.Failure):
+                d.inventory(store, pins)
+
+    def test_record(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            store = Path(tmp)
+            path = '/nix/store/' + '0' * 32 + '-home-manager-generation.drv'
+            data = ('{"drvPath":"' + path + '","system":"x86_64-linux","target":"DevDsk"}\n').encode()
+            drv = store / path[1:]
+            drv.parent.mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                d.record(store, data)
+            drv.touch()
+            with self.assertRaises(d.Failure):
+                d.record(store, data)
+            drv.write_bytes(b'local')
+            self.assertEqual(d.record(store, data), data)
+            (store / 'alias').hardlink_to(drv)
+            with self.assertRaises(d.Failure):
+                d.record(store, data)
+            (store / 'alias').unlink()
+            for bad in (b'', data[:-1], data * 2, data.replace(b'DevDsk', b'other'),
+                        data.replace(b'x86_64', b'wrong'), data.replace(b'.drv', b'2.drv'),
+                        data.replace(b'{', b'{"extra":1,'), data.replace(b'{', b'{"target":"DevDsk",')):
+                with self.subTest(bad=bad), self.assertRaises((ValueError, d.Failure, OSError)):
+                    d.record(store, bad)
+
+    def test_diagnostic(self):
+        start = b'@nix {"action":"start","level":3,"id":1,"parent":0,"text":"work","type":0}\n'
+        stop = b'@nix {"action":"stop","id":1}\n'
+        error = (b'@nix {"action":"msg","level":0,"msg":"error","line":null,"column":null,"file":null,'
+                 b'"raw_msg":"DevDsk: expected wrong-platform, got x86_64-linux"}\n')
+        pair = start + stop
+        result = subprocess.CompletedProcess([], 1, b'', pair + pair + error)
+        self.assertTrue(d.rejected(result))
+        for bad in (b'', pair, pair + error[:-1], start + error, stop + error, start + start + stop + error,
+                    pair + error * 2, pair + error.replace(b'wrong-platform', b'other'),
+                    error.replace(b'"level":0', b'"level":false'), error.replace(b'{', b'{"level":0,'),
+                    error + b'unrelated failure\n'):
+            with self.subTest(bad=bad), self.assertRaises((ValueError, d.Failure)):
+                d.rejected(subprocess.CompletedProcess([], 1, b'', bad))
+        for code, out in ((0, b''), (2, b''), (1, b'output')):
+            with self.assertRaises(d.Failure):
+                d.rejected(subprocess.CompletedProcess([], code, out, error))
+
+    def test_snapshot(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            src = Path(tmp) / 'source'
+            with patch.object(d, 'tracked', return_value=['flake.nix']), self.assertRaises(d.Failure):
+                d.snapshot(src, b'{}')
+            d.snapshot(src, b'{}')
+            self.assertNotIn(b'inputs =', (src / 'flake.nix').read_bytes())
+            self.assertFalse(list(src.rglob('*.lock')) + list(src.rglob('*.pub')))
+            for name in d.FILES:
+                self.assertEqual((src / name).read_bytes(), name.read_bytes())
+
+    def test_isolation(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            work = Path(tmp)
+            store = work / 'store'
+            store.mkdir()
+            home = work / 'home'
+            home.mkdir()
+            canary = work / 'not-granted'
+            canary.write_text('no')
+            nix = d.tool('nix-instantiate')
+            result = d.isolated(store, home, nix, '--store', 'dummy://', '--eval', '--restrict-eval',
+                                '--option', 'allow-import-from-derivation', 'false', '--option', 'builders', '',
+                                '--option', 'substituters', '', '-I', f'probe={work}', '--expr',
+                                'builtins.readFile <probe/not-granted>')
+            self.assertEqual((result.returncode, result.stdout), (1, b''))
+            self.assertIn(f"opening '{canary}': Permission denied".encode(), result.stderr)
+            for trace in (None, b'socket()'):
+                def fake(*cmd, env):
+                    self.assertIn('inject=socket:error=EPERM', cmd)
+                    self.assertIn('-Ucn', cmd)
+                    self.assertIn('--landlock-access', cmd)
+                    if trace is not None:
+                        Path(cmd[cmd.index('-o') + 1]).write_bytes(trace)
+                    return subprocess.CompletedProcess(cmd, 0, b'', b'')
+                with patch.object(d, 'run_process', fake), self.assertRaises((d.Failure, FileNotFoundError)):
+                    d.isolated(store, home, nix, '--version')
+
+    def test_missing_store(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            result = subprocess.run([sys.executable, '-I', '-B', 'tools/devdsk.py', tmp + '/missing'],
+                                    env=dict(os.environ, TMPDIR=tmp), capture_output=True, timeout=15)
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (1, b'', b'invalid prepared store\n'))
+            self.assertEqual(os.listdir(tmp), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
