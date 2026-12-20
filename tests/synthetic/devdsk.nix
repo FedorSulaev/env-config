@@ -40,7 +40,11 @@ let
   ) graph.nodes;
 in
 assert !(builtins ? currentTime);
-assert target == "DevDsk" || target == "stonebark";
+assert builtins.elem target [
+  "DevDsk"
+  "stonebark"
+  "iso"
+];
 (import ./with-input.nix) (edges graph.root) (
   checked:
   let
@@ -54,7 +58,21 @@ assert target == "DevDsk" || target == "stonebark";
     };
     home = outputs.homeConfigurations.DevDsk;
     stone = outputs.nixosConfigurations.stonebark.config;
-    drv = if target == "DevDsk" then home.activationPackage else stone.system.build.toplevel;
+    iso =
+      (outputs.nixosConfigurations.iso.extendModules {
+        modules = [
+          # Replace the whole entry before merging can force currentTime or IFD.
+          { environment.etc.isoBuildTime = checked.nixpkgs.lib.mkForce { text = "1970-01-01_00-00-00"; }; }
+        ];
+      }).config;
+    compression = if negative then "zstd -Xcompression-level 4" else "zstd -Xcompression-level 3";
+    drv =
+      {
+        DevDsk = home.activationPackage;
+        stonebark = stone.system.build.toplevel;
+        iso = iso.system.build.isoImage;
+      }
+      .${target};
     inherit (home.config) programs;
     expected = if target == "DevDsk" && negative then "wrong-platform" else "x86_64-linux";
     tls = stone.services.nginx.virtualHosts."budget.example.invalid".forceSSL;
@@ -65,6 +83,14 @@ assert target == "DevDsk" || target == "stonebark";
       && programs.tmux.prefix == "C-s"
       && programs.home-manager.enable
       && programs.direnv.nix-direnv.enable
+    else if target == "iso" then
+      iso.services.qemuGuest.enable
+      && builtins.elem 52222 iso.services.openssh.ports
+      && iso.environment.etc.isoBuildTime.text == "1970-01-01_00-00-00"
+      && (
+        iso.isoImage.squashfsCompression == compression
+        || throw "iso: expected ${compression}, got ${iso.isoImage.squashfsCompression}"
+      )
     else
       stone.hostSpec.hostName == "test-node"
       && stone.services.nginx.enable
