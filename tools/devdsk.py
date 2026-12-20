@@ -1,4 +1,4 @@
-"""Evaluate synthetic DevDsk, Stonebark or ISO derivations without building them."""
+"""Evaluate synthetic DevDsk, Stonebark, ISO or Breezora derivations without building them."""
 import hashlib
 import json
 import os
@@ -77,13 +77,15 @@ def isolated(store, home, *cmd, source=None):
 
 def record(store, data, target='DevDsk'):
     names = {
+        'breezora': rb'darwin-system-[0-9]{2}\.[0-9]{2}\.[0-9a-f]{7}',
         'DevDsk': rb'home-manager-generation',
         'stonebark': rb'nixos-system-test-node-[0-9]{2}\.[0-9]{2}\.[0-9]{8}\.[0-9a-f]{7}',
         'iso': rb'nixos-minimal-[0-9]{2}\.[0-9]{2}\.[0-9]{8}\.[0-9a-f]{7}-x86_64-linux\.iso',
     }
     require(target in names, 'unsupported target')
+    system = b'aarch64-darwin' if target == 'breezora' else b'x86_64-linux'
     match = re.fullmatch(rb'\{"drvPath":"(' + PREFIX + names[target] + rb'\.drv)",'
-                         rb'"system":"x86_64-linux","target":"' + target.encode() + rb'"\}\n', data)
+                         rb'"system":"' + system + rb'","target":"' + target.encode() + rb'"\}\n', data)
     require(match, f'unexpected {target} result')
     path = store / match[1][1:].decode()
     regular(path)
@@ -125,6 +127,8 @@ def positive(result, target):
 
 def rejected(result, target='DevDsk'):
     expected = {
+        'breezora': ('The option `nix.buildMachines."[definition 1-entry 1]".hostName\' was accessed '
+                     'but has no value defined. Try setting the option.'),
         'DevDsk': 'DevDsk: expected wrong-platform, got x86_64-linux',
         'stonebark': 'stonebark: expected forceSSL=false, got true',
         'iso': 'iso: expected zstd -Xcompression-level 4, got zstd -Xcompression-level 3',
@@ -163,6 +167,13 @@ def rejected(result, target='DevDsk'):
 
 
 TARGET_FILES = {
+    'breezora': {
+        'common/utility/host-spec.nix', 'hosts/breezora/breezora.nix',
+        'hosts/breezora/breezora-home-manager.nix', 'hosts/common/home-manager/modules/alacritty.toml',
+        'hosts/common/home-manager/modules/tmux-module/tmux-breezora.nix',
+        'hosts/common/home-manager/modules/tmux-module/tmux-session-envconfig.sh',
+        'hosts/common/home-manager/modules/tmux-module/tmux-session-selfhost.sh',
+    },
     'iso': {'hosts/iso/iso.nix', 'common/users/user-primary.nix',
             'common/core/core.nix', 'common/utility/host-spec.nix'},
     'DevDsk': {'hosts/dev-dsk/dev-dsk-home-manager.nix',
@@ -260,7 +271,8 @@ if __name__ == '__main__':
     try:
         require(len(sys.argv) in (2, 3) and sys.flags.isolated and sys.executable.startswith('/nix/store/')
                 and os.getuid() and os.uname().machine == 'x86_64' and sys.platform == 'linux',
-                'use ./tools/run python3 -I -B tools/devdsk.py PREPARED_STORE [DevDsk|stonebark|iso] on x86_64 Linux')
+                'use ./tools/run python3 -I -B tools/devdsk.py PREPARED_STORE '
+                '[DevDsk|stonebark|iso|breezora] on x86_64 Linux')
         emit(evaluate(*sys.argv[1:]))
     except (Failure, OSError, ValueError) as error:
         sys.exit(str(error))

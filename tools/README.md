@@ -132,7 +132,7 @@ reuse on failure or treat the marker as protection against later changes.
 Discard only your own scratch after confirming ownership and that all users
 have exited. The command does not clean up, including on failure.
 
-## Evaluate DevDsk, Stonebark or the ISO offline (x86_64 Linux)
+## Evaluate DevDsk, Stonebark, the ISO or Breezora offline (x86_64 Linux)
 
 Use the same stable, credential-free checkout, private `TMPDIR` and **fresh**
 store as above. Check the lock before launching and stage new files first.
@@ -146,14 +146,16 @@ Tested on NixOS with Nix 2.35.6. Stop if isolation is unavailable.
 ./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store"
 ./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store" stonebark
 ./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store" iso
+./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store" breezora
 ```
 
 Each evaluator invocation consumes its store. It checks the public inventory and
 contents, stages tracked working files (root outputs only, no locks or key),
 and supplies only local pinned trees and `with-input.nix`. Each evaluation
 uses a fresh home, Landlock, a network namespace, socket denial and an empty
-network trace. Require exit 0, empty stderr and one JSON line with `target`
-`DevDsk` (default), `stonebark` or `iso`, `system` `x86_64-linux` and the local `drvPath`.
+network trace. Require exit 0, empty stderr and one JSON line with the selected
+`target` (default `DevDsk`), local `drvPath` and `system` (`aarch64-darwin`
+for `breezora`, `x86_64-linux` otherwise).
 
 - `DevDsk` forces `homeConfigurations.DevDsk.activationPackage` and requires
   the exact wrong-platform rejection.
@@ -169,6 +171,15 @@ network trace. Require exit 0, empty stderr and one JSON line with `target`
   requires the exact rejection for expecting level 4. Only the positive ISO
   evaluation must emit the pinned installer's exact warning about overlapping
   root password options. Any change to that warning requires review.
+- `breezora` forces `darwinConfigurations.breezora.system` on Linux. Only in
+  the fixture, `extendModules` aligns the Home Manager username and home with
+  `fixturemac` and `/Users/fixturemac`. It checks `test-mac`, global packages,
+  distributed builds, state version 5 and one declared builder. The positive
+  case defaults its missing `hostName` to `builder.example.invalid`. The
+  automatic `breezora-unfilled` control keeps the identity override but omits
+  that default and requires the exact missing `nix.buildMachines` entry 1
+  `hostName` error. The declaration in `hosts/breezora/breezora.nix` remains
+  incomplete. No builder is contacted; this is not native Darwin validation.
 
 No build, activation or runtime test. Discard your store and `devdsk.*` scratch
 only after all users have exited, including on failure or timeout.
