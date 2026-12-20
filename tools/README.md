@@ -132,7 +132,7 @@ reuse on failure or treat the marker as protection against later changes.
 Discard only your own scratch after confirming ownership and that all users
 have exited. The command does not clean up, including on failure.
 
-## Evaluate DevDsk offline (x86_64 Linux)
+## Evaluate DevDsk or Stonebark offline (x86_64 Linux)
 
 Use the same stable, credential-free checkout, private `TMPDIR` and **fresh**
 store as above. Check the lock before launching and stage new files first.
@@ -142,18 +142,25 @@ Tested on NixOS with Nix 2.35.6. Stop if isolation is unavailable.
 
 ```sh
 ./tools/run python3 -I -B tools/test_devdsk.py -v
+# Choose one per freshly prepared store:
 ./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store"
+./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store" stonebark
 ```
 
-The second command consumes the store. It checks the public inventory and
+Each evaluator invocation consumes its store. It checks the public inventory and
 contents, stages tracked working files (root outputs only, no locks or key),
 and supplies only local pinned trees and `with-input.nix`. Each evaluation
 uses a fresh home, Landlock, a network namespace, socket denial and an empty
 network trace. Require exit 0, empty stderr and one JSON line with `target`
-`DevDsk`, `system` `x86_64-linux` and the local `drvPath`. This also requires
-the exact wrong-platform rejection; another Nix error fails the check.
+`DevDsk` (default) or `stonebark`, `system` `x86_64-linux` and the local `drvPath`.
 
-Only `homeConfigurations.DevDsk.activationPackage` is forced to a derivation.
+- `DevDsk` forces `homeConfigurations.DevDsk.activationPackage` and requires
+  the exact wrong-platform rejection.
+- `stonebark` forces `nixosConfigurations.stonebark.config.system.build.toplevel`
+  for `test-node` with Nginx, Hermes and Podman enabled. It requires `forceSSL`
+  on `budget.example.invalid`, then checks that expecting `false` fails for
+  exactly that reason. Neither control changes the host configuration.
+
 No build, activation or runtime test. Discard your store and `devdsk.*` scratch
 only after all users have exited, including on failure or timeout.
 

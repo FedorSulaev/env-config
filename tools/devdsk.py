@@ -1,4 +1,4 @@
-"""Evaluate only the synthetic DevDsk activation derivation, never build it."""
+"""Evaluate synthetic DevDsk or Stonebark derivations without building them."""
 import hashlib
 import json
 import os
@@ -75,10 +75,15 @@ def isolated(store, home, *cmd, source=None):
     return result
 
 
-def record(store, data):
-    match = re.fullmatch(rb'\{"drvPath":"(' + PREFIX + rb'home-manager-generation\.drv)",'
-                         rb'"system":"x86_64-linux","target":"DevDsk"\}\n', data)
-    require(match, 'unexpected DevDsk result')
+def record(store, data, target='DevDsk'):
+    names = {
+        'DevDsk': rb'home-manager-generation',
+        'stonebark': rb'nixos-system-test-node-[0-9]{2}\.[0-9]{2}\.[0-9]{8}\.[0-9a-f]{7}',
+    }
+    require(target in names, 'unsupported target')
+    match = re.fullmatch(rb'\{"drvPath":"(' + PREFIX + names[target] + rb'\.drv)",'
+                         rb'"system":"x86_64-linux","target":"' + target.encode() + rb'"\}\n', data)
+    require(match, f'unexpected {target} result')
     path = store / match[1][1:].decode()
     regular(path)
     info = path.lstat()
@@ -86,7 +91,12 @@ def record(store, data):
     return data
 
 
-def rejected(result):
+def rejected(result, target='DevDsk'):
+    expected = {
+        'DevDsk': 'DevDsk: expected wrong-platform, got x86_64-linux',
+        'stonebark': 'stonebark: expected forceSSL=false, got true',
+    }
+
     def unique(pairs):
         require(len(dict(pairs)) == len(pairs), 'duplicate diagnostic field')
         return dict(pairs)
@@ -114,18 +124,32 @@ def rejected(result):
                     isinstance(row['msg'], str) and row['msg'] and
                     all(row[k] is None for k in ('file', 'line', 'column')), 'invalid error')
             errors.append(row['raw_msg'])
-    require(not active and errors == ['DevDsk: expected wrong-platform, got x86_64-linux'],
+    require(not active and target in expected and errors == [expected[target]],
             'unexpected evaluation diagnostic')
     return True
 
 
-def snapshot(src, graph):
+TARGET_FILES = {
+    'DevDsk': {'hosts/dev-dsk/dev-dsk-home-manager.nix',
+               'hosts/common/home-manager/modules/tmux-module/tmux-dev-dsk.nix'},
+    'stonebark': {
+        'common/utility/host-spec.nix', 'hosts/common/disks/host-disk.nix',
+        'hosts/common/home-manager/modules/alacritty-gnome.toml',
+        'hosts/stonebark/stonebark.nix', 'hosts/stonebark/stonebark-home.nix',
+        'hosts/stonebark/hermes.nix', 'hosts/stonebark/hardware-configuration.nix',
+        'hosts/stonebark/libvirt/pools.nix',
+    },
+}
+
+
+def snapshot(src, graph, target='DevDsk'):
+    require(target in TARGET_FILES, 'unsupported target')
     paths = tracked()
     names = {'flake.nix', 'modules/flake-compat.nix', 'modules/shared/lib.nix',
-             'hosts/dev-dsk/dev-dsk-home-manager.nix', 'tests/synthetic/devdsk.nix', *map(str, FILES)}
+             'tests/synthetic/devdsk.nix', *map(str, FILES), *TARGET_FILES[target]}
     require(names.issubset(paths) and len(paths) == len(set(paths)), 'incomplete or ambiguous index')
     names.update(p for p in paths if p.startswith('hosts/common/home-manager/')
-                 and p.endswith(('.nix', '.lua')) and not p.endswith('/tmux-breezora.nix'))
+                 and p.endswith(('.nix', '.lua')) and not p.endswith(('/tmux-breezora.nix', '/tmux-dev-dsk.nix')))
     for name in sorted(names):
         regular(name)
         path = Path(name)
@@ -145,13 +169,14 @@ def snapshot(src, graph):
 
 
 EXPR = '''
-  { path, narHash, negative }:
+  { path, narHash, target, negative }:
   let src = builtins.fetchTree { type = "path"; inherit path narHash; };
-  in import (src + "/tests/synthetic/devdsk.nix") negative
+  in import (src + "/tests/synthetic/devdsk.nix") target negative
 '''
 
 
-def evaluate(name):
+def evaluate(name, target='DevDsk'):
+    require(target in TARGET_FILES, 'unsupported target')
     store = prepared(name)
     tempfile.tempdir = str(store.parent)
     graph = sources.project()
@@ -160,7 +185,7 @@ def evaluate(name):
     inventory(store, pins)
     work = Path(tempfile.mkdtemp(prefix='devdsk.', dir=store.parent))
     src = work / 'source'
-    snapshot(src, graph)
+    snapshot(src, graph, target)
     opts = ['--store', store, '--option', 'builders', '', '--option', 'max-jobs', '0',
             '--option', 'substituters', '', '--option', 'substitute', 'false',
             '--option', 'allow-import-from-derivation', 'false']
@@ -184,20 +209,21 @@ def evaluate(name):
     cmd = [tool('nix-instantiate'), *opts, '--extra-experimental-features', 'flakes',
            '--pure-eval', '--restrict-eval', '--option', 'allowed-uris', 'path:/nix/store',
            '--eval', '--read-write-mode', '--strict', '--json', '--expr', EXPR,
-           '--argstr', 'path', path[:-1], '--argstr', 'narHash', nar[:-1], '--arg', 'negative']
+           '--argstr', 'path', path[:-1], '--argstr', 'narHash', nar[:-1],
+           '--argstr', 'target', target, '--arg', 'negative']
     result = run(*cmd, 'false')
-    require(result.returncode == 0 and not result.stderr, 'DevDsk evaluation failed')
-    data = record(store, result.stdout)
-    require(rejected(run(*cmd, 'true', '--log-format', 'internal-json')), 'missing platform rejection')
+    require(result.returncode == 0 and not result.stderr, f'{target} evaluation failed')
+    data = record(store, result.stdout, target)
+    require(rejected(run(*cmd, 'true', '--log-format', 'internal-json'), target), 'missing rejection')
     return data
 
 
 if __name__ == '__main__':
     os.umask(0o077)
     try:
-        require(len(sys.argv) == 2 and sys.flags.isolated and sys.executable.startswith('/nix/store/')
+        require(len(sys.argv) in (2, 3) and sys.flags.isolated and sys.executable.startswith('/nix/store/')
                 and os.getuid() and os.uname().machine == 'x86_64' and sys.platform == 'linux',
-                'use ./tools/run python3 -I -B tools/devdsk.py PREPARED_STORE on x86_64 Linux')
-        emit(evaluate(sys.argv[1]))
+                'use ./tools/run python3 -I -B tools/devdsk.py PREPARED_STORE [DevDsk|stonebark] on x86_64 Linux')
+        emit(evaluate(*sys.argv[1:]))
     except (Failure, OSError, ValueError) as error:
         sys.exit(str(error))

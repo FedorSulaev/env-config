@@ -1,5 +1,5 @@
 # Import output functions only. Resolve follows from the projected public root.
-negative:
+target: negative:
 let
   graph = builtins.fromJSON (builtins.readFile ./public.json);
   resolve =
@@ -40,6 +40,7 @@ let
   ) graph.nodes;
 in
 assert !(builtins ? currentTime);
+assert target == "DevDsk" || target == "stonebark";
 (import ./with-input.nix) (edges graph.root) (
   checked:
   let
@@ -52,17 +53,32 @@ assert !(builtins ? currentTime);
       outPath = ../..;
     };
     home = outputs.homeConfigurations.DevDsk;
-    drv = home.activationPackage;
+    stone = outputs.nixosConfigurations.stonebark.config;
+    drv = if target == "DevDsk" then home.activationPackage else stone.system.build.toplevel;
     inherit (home.config) programs;
-    expected = if negative then "wrong-platform" else "x86_64-linux";
+    expected = if target == "DevDsk" && negative then "wrong-platform" else "x86_64-linux";
+    tls = stone.services.nginx.virtualHosts."budget.example.invalid".forceSSL;
   in
+  assert
+    if target == "DevDsk" then
+      programs.tmux.enable
+      && programs.tmux.prefix == "C-s"
+      && programs.home-manager.enable
+      && programs.direnv.nix-direnv.enable
+    else
+      stone.hostSpec.hostName == "test-node"
+      && stone.services.nginx.enable
+      && stone.services.hermes-agent.enable
+      && stone.virtualisation.podman.enable
+      && (
+        tls == !negative
+        || throw "stonebark: expected forceSSL=${builtins.toJSON (!negative)}, got ${builtins.toJSON tls}"
+      );
   assert drv.type == "derivation";
-  assert programs.tmux.enable && programs.tmux.prefix == "C-s";
-  assert programs.home-manager.enable && programs.direnv.nix-direnv.enable;
-  assert drv.system == expected || throw "DevDsk: expected ${expected}, got ${drv.system}";
+  assert drv.system == expected || throw "${target}: expected ${expected}, got ${drv.system}";
   assert builtins.match "/nix/store/[^/]+[.]drv" drv.drvPath != null;
   {
-    target = "DevDsk";
+    inherit target;
     inherit (drv) system drvPath;
   }
 )
