@@ -116,6 +116,47 @@ class DevDsk(unittest.TestCase):
             with self.assertRaises(d.Failure):
                 d.record(store, data, 'stonebark')
 
+    def test_hosts_record(self):
+        target = 'stonebark-hosts'
+        prefix = '/nix/store/' + '0' * 32 + '-'
+        path = prefix + 'hosts.drv'
+        data = (f'{{"drvPath":"{path}","getent":"{prefix}getent-glibc-2.44-79",'
+                f'"output":"{prefix}hosts","stdenvNoCC":"{prefix}stdenv-linux-no-cc",'
+                f'"system":"x86_64-linux","target":"{target}"}}\n').encode()
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            store = Path(tmp)
+            drv = store / path[1:]
+            drv.parent.mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                d.record(store, data, target)
+            drv.touch()
+            with self.assertRaises(d.Failure):
+                d.record(store, data, target)
+            drv.write_bytes(b'local')
+            self.assertEqual(d.record(store, data, target), data)
+            for other in ('DevDsk', 'stonebark', 'iso', 'breezora'):
+                with self.assertRaises(d.Failure):
+                    d.record(store, data, other)
+            for bad in (data * 2, data[:-1], data.replace(b'stonebark-hosts', b'stonebark'),
+                        data.replace(b'x86_64-linux', b'aarch64-darwin'),
+                        data.replace(b'hosts.drv', b'extra-hosts.drv'), data.replace(b'0-hosts"', b'0-hosts/bin"'),
+                        data.replace(b'getent-glibc', b'other'), data.replace(b'-no-cc', b''),
+                        data.replace(b'-no-cc', b'-no-cc.drv'), data.replace(b'2.44-79', b'2.44-79/bin'),
+                        data.replace(b'0-getent', b'e-getent'), data.replace(b'0-stdenv', b'-stdenv'),
+                        data.replace(b'"output"', b'"other"'), data.replace(b'{', b'{"output":"/extra",'),
+                        data.replace(b'{', b'{"extra":"/extra",'),
+                        data.replace(f'"getent":"{prefix}getent-glibc-2.44-79",'.encode(), b'')):
+                with self.subTest(bad=bad), self.assertRaises(d.Failure):
+                    d.record(store, bad, target)
+            alias = store / 'alias'
+            alias.hardlink_to(drv)
+            with self.assertRaises(d.Failure):
+                d.record(store, data, target)
+            drv.unlink()
+            drv.symlink_to(alias)
+            with self.assertRaises(d.Failure):
+                d.record(store, data, target)
+
     def test_iso_record(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
             store = Path(tmp)
@@ -181,7 +222,7 @@ class DevDsk(unittest.TestCase):
         self.assertIn(b'users.users."root".hashedPassword: "!"', warning)
         result = subprocess.CompletedProcess([], 0, b'output', warning)
         self.assertEqual(d.positive(result, 'iso'), b'output')
-        for target in ('DevDsk', 'stonebark', 'breezora'):
+        for target in ('DevDsk', 'stonebark', 'stonebark-hosts', 'breezora'):
             with self.assertRaises(d.Failure):
                 d.positive(result, target)
         for bad in (b'', warning[:-1], warning * 2, warning + b'unrelated\n', b'unrelated\n' + warning,
@@ -205,6 +246,13 @@ class DevDsk(unittest.TestCase):
                             b'stonebark: expected forceSSL=false, got true')
         stone = subprocess.CompletedProcess([], 1, b'', pair + tls)
         self.assertTrue(d.rejected(stone, 'stonebark'))
+        hosts = tls.replace(b'stonebark: expected forceSSL=false, got true',
+                            b'stonebark-hosts: expected 192.0.2.21 budget.example.invalid, '
+                            b'got 192.0.2.10 budget.example.invalid')
+        self.assertTrue(d.rejected(subprocess.CompletedProcess([], 1, b'', pair + hosts), 'stonebark-hosts'))
+        for bad in (tls, error, hosts * 2, hosts.replace(b'192.0.2.10', b'192.0.2.22'), hosts[:-1], start + hosts):
+            with self.assertRaises(d.Failure):
+                d.rejected(subprocess.CompletedProcess([], 1, b'', pair + bad), 'stonebark-hosts')
         compression = tls.replace(b'stonebark: expected forceSSL=false, got true',
                                   b'iso: expected zstd -Xcompression-level 4, got zstd -Xcompression-level 3')
         self.assertTrue(d.rejected(subprocess.CompletedProcess([], 1, b'', pair + compression), 'iso'))
@@ -275,10 +323,16 @@ class DevDsk(unittest.TestCase):
             })
             self.assertNotIn(b'inputs =', (stone / 'flake.nix').read_bytes())
             self.assertFalse(list(stone.rglob('*.lock')) + list(stone.rglob('*.pub')))
+            hosts = Path(tmp) / 'hosts'
+            d.snapshot(hosts, b'{}', 'stonebark-hosts')
+            self.assertEqual(names(hosts), names(stone))
+            for name in names(stone):
+                self.assertEqual((hosts / name).read_bytes(), (stone / name).read_bytes())
             for name in d.FILES:
-                with patch.object(d, 'tracked', return_value=sorted(set(d.tracked()) - {str(name)})), \
-                        self.assertRaises(d.Failure):
-                    d.snapshot(Path(tmp) / 'missing', b'{}', 'stonebark')
+                for target in ('stonebark', 'stonebark-hosts'):
+                    with patch.object(d, 'tracked', return_value=sorted(set(d.tracked()) - {str(name)})), \
+                            self.assertRaises(d.Failure):
+                        d.snapshot(Path(tmp) / 'missing', b'{}', target)
 
     def test_breezora_snapshot(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
@@ -363,7 +417,7 @@ class DevDsk(unittest.TestCase):
 
     def test_target_selection(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
-            valid = ('stonebark', 'DevDsk', 'iso', 'breezora')
+            valid = ('stonebark', 'DevDsk', 'iso', 'breezora', 'stonebark-hosts')
             for target in (*valid, 'ISO', '', 'stonebark; abort', 'Breezora', 'breezora-unfilled'):
                 result = subprocess.run([sys.executable, '-I', '-B', 'tools/devdsk.py', tmp + '/missing', target],
                                         env=dict(os.environ, TMPDIR=tmp), capture_output=True, timeout=15)

@@ -145,6 +145,7 @@ Tested on NixOS with Nix 2.35.6. Stop if isolation is unavailable.
 # Choose one per freshly prepared store:
 ./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store"
 ./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store" stonebark
+./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store" stonebark-hosts
 ./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store" iso
 ./tools/run python3 -I -B tools/devdsk.py "$TMPDIR/store" breezora
 ```
@@ -163,6 +164,12 @@ for `breezora`, `x86_64-linux` otherwise).
   for `test-node` with Nginx, Hermes and Podman enabled. It requires `forceSSL`
   on `budget.example.invalid`, then checks that expecting `false` fails for
   exactly that reason. Neither control changes the host configuration.
+- `stonebark-hosts` selects `nixosConfigurations.stonebark.config.environment.etc.hosts.source`.
+  For `test-node`, `networking.extraHosts` must map `budget`, `files` and `agent`
+  under `example.invalid` to `192.0.2.10`. Expecting the budget backend address
+  instead must fail with the exact mismatch. Only this record adds `output`
+  (hosts), `stdenvNoCC` and `getent` (Stonebark packages). These are expected
+  store paths, not realized files. No hosts file is installed or queried.
 - `iso` forces `nixosConfigurations.iso.config.system.build.isoImage`. Only in
   the fixture, an empty file replaces the SSH key and `extendModules` forces
   the whole `environment.etc.isoBuildTime` entry to `1970-01-01_00-00-00`

@@ -80,11 +80,17 @@ def record(store, data, target='DevDsk'):
         'breezora': rb'darwin-system-[0-9]{2}\.[0-9]{2}\.[0-9a-f]{7}',
         'DevDsk': rb'home-manager-generation',
         'stonebark': rb'nixos-system-test-node-[0-9]{2}\.[0-9]{2}\.[0-9]{8}\.[0-9a-f]{7}',
+        'stonebark-hosts': rb'hosts',
         'iso': rb'nixos-minimal-[0-9]{2}\.[0-9]{2}\.[0-9]{8}\.[0-9a-f]{7}-x86_64-linux\.iso',
     }
     require(target in names, 'unsupported target')
     system = b'aarch64-darwin' if target == 'breezora' else b'x86_64-linux'
-    match = re.fullmatch(rb'\{"drvPath":"(' + PREFIX + names[target] + rb'\.drv)",'
+    extra = b''
+    if target == 'stonebark-hosts':
+        extra = (rb'"getent":"' + PREFIX + rb'getent-glibc-[0-9]{1,3}\.[0-9]{1,3}-[0-9]{1,4}",'
+                 rb'"output":"' + PREFIX + rb'hosts",'
+                 rb'"stdenvNoCC":"' + PREFIX + rb'stdenv-linux-no-cc",')
+    match = re.fullmatch(rb'\{"drvPath":"(' + PREFIX + names[target] + rb'\.drv)",' + extra +
                          rb'"system":"' + system + rb'","target":"' + target.encode() + rb'"\}\n', data)
     require(match, f'unexpected {target} result')
     path = store / match[1][1:].decode()
@@ -131,6 +137,8 @@ def rejected(result, target='DevDsk'):
                      'but has no value defined. Try setting the option.'),
         'DevDsk': 'DevDsk: expected wrong-platform, got x86_64-linux',
         'stonebark': 'stonebark: expected forceSSL=false, got true',
+        'stonebark-hosts': ('stonebark-hosts: expected 192.0.2.21 budget.example.invalid, '
+                            'got 192.0.2.10 budget.example.invalid'),
         'iso': 'iso: expected zstd -Xcompression-level 4, got zstd -Xcompression-level 3',
     }
 
@@ -186,6 +194,7 @@ TARGET_FILES = {
         'hosts/stonebark/libvirt/pools.nix',
     },
 }
+TARGET_FILES['stonebark-hosts'] = TARGET_FILES['stonebark']
 
 
 def snapshot(src, graph, target='DevDsk'):
@@ -272,7 +281,7 @@ if __name__ == '__main__':
         require(len(sys.argv) in (2, 3) and sys.flags.isolated and sys.executable.startswith('/nix/store/')
                 and os.getuid() and os.uname().machine == 'x86_64' and sys.platform == 'linux',
                 'use ./tools/run python3 -I -B tools/devdsk.py PREPARED_STORE '
-                '[DevDsk|stonebark|iso|breezora] on x86_64 Linux')
+                '[DevDsk|stonebark|stonebark-hosts|iso|breezora] on x86_64 Linux')
         emit(evaluate(*sys.argv[1:]))
     except (Failure, OSError, ValueError) as error:
         sys.exit(str(error))
