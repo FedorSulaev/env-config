@@ -24,11 +24,11 @@ def emit(data, fd=1):
         data = data[n:]
 
 
-def run_process(*cmd, env=None):
+def run_process(*cmd, env=None, timeout=120, pass_fds=()):
     with sp.Popen(cmd, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE,
-                  start_new_session=True) as proc:
+                  start_new_session=True, pass_fds=pass_fds) as proc:
         try:
-            out, err = proc.communicate(timeout=120)
+            out, err = proc.communicate(timeout=timeout)
         except BaseException as exc:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
