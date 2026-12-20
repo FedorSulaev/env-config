@@ -191,6 +191,30 @@ for `breezora`, `x86_64-linux` otherwise).
 No build, activation or runtime test. Discard your store and `devdsk.*` scratch
 only after all users have exited, including on failure or timeout.
 
+## Evaluate all four outputs from one preparation (non-root x86_64 Linux)
+
+Use the same lock, warm tools and private scratch prerequisites above. Run
+`prepare.py` once. Keep its fresh store idle and unchanged throughout:
+
+```sh
+./tools/run python3 -I -B tools/test_evaluations.py  # offline controls
+./tools/run python3 -I -B tools/evaluations.py "$TMPDIR/store"
+```
+
+Require exit 0, empty stderr and exactly four JSON lines as above, in order:
+`DevDsk`, `stonebark`, `iso`, `breezora`. The runner checks the isolated
+schema first, then repeats the full single-target checks and negative controls
+in independent copies. It removes each copy before starting the next, so the
+reported derivations are no longer available. The original store is still
+fresh for the separate `linux_hosts.py` check below.
+
+Budget for two full stores plus evaluation scratch (allow 6 GiB and 700,000
+free inodes before preparation, even with copy-on-write). GNU cp can fall
+back to ordinary copies. Allow 300 seconds per copy and 600 per Python child.
+The CLI requires Linux child subreaper support. On failure stop; check for
+retained `evaluation.*` and `schema.*` scratch and confirm all users have
+exited before discarding anything. Never use host GC.
+
 ## Build and query the synthetic hosts file (non-root x86_64 Linux)
 
 Use the same prerequisites, including the lock and isolated schema checks,
