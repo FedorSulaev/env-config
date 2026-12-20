@@ -1,4 +1,4 @@
-"""Controls for offline DevDsk and Stonebark evaluation. No network or real inputs."""
+"""Controls for offline synthetic evaluation. No network or real inputs."""
 import os
 from pathlib import Path
 import subprocess
@@ -116,6 +116,47 @@ class DevDsk(unittest.TestCase):
             with self.assertRaises(d.Failure):
                 d.record(store, data, 'stonebark')
 
+    def test_iso_record(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            store = Path(tmp)
+            path = '/nix/store/' + '0' * 32 + '-nixos-minimal-26.11.20261220.054708a-x86_64-linux.iso.drv'
+            data = ('{"drvPath":"' + path + '","system":"x86_64-linux","target":"iso"}\n').encode()
+            drv = store / path[1:]
+            drv.parent.mkdir(parents=True)
+            with self.assertRaises(FileNotFoundError):
+                d.record(store, data, 'iso')
+            drv.touch()
+            with self.assertRaises(d.Failure):
+                d.record(store, data, 'iso')
+            drv.write_bytes(b'local')
+            self.assertEqual(d.record(store, data, 'iso'), data)
+            for bad in (data * 2, data[:-1], data.replace(b'"iso"', b'"stonebark"'),
+                        data.replace(b'x86_64', b'aarch64'), data.replace(b'minimal', b'other'),
+                        data.replace(b'{', b'{"target":"iso",')):
+                with self.subTest(bad=bad), self.assertRaises(d.Failure):
+                    d.record(store, bad, 'iso')
+            (store / 'alias').hardlink_to(drv)
+            with self.assertRaises(d.Failure):
+                d.record(store, data, 'iso')
+
+    def test_iso_warning(self):
+        warning = d.ISO_WARNING
+        self.assertIn(b"The user 'root' has multiple", warning)
+        self.assertIn(b'users.users."root".hashedPassword: "!"', warning)
+        result = subprocess.CompletedProcess([], 0, b'output', warning)
+        self.assertEqual(d.positive(result, 'iso'), b'output')
+        for target in ('DevDsk', 'stonebark'):
+            with self.assertRaises(d.Failure):
+                d.positive(result, target)
+        for bad in (b'', warning[:-1], warning * 2, warning + b'unrelated\n', b'unrelated\n' + warning,
+                    warning.replace(b'root', b'other'), warning.replace(b'"!"', b'""'), b'\xff\n'):
+            with self.subTest(bad=bad), self.assertRaises(d.Failure):
+                d.positive(subprocess.CompletedProcess([], 0, b'output', bad), 'iso')
+        with self.assertRaises(d.Failure):
+            d.positive(subprocess.CompletedProcess([], 1, b'output', warning), 'iso')
+        with self.assertRaises(d.Failure):
+            d.rejected(subprocess.CompletedProcess([], 1, b'', warning), 'iso')
+
     def test_diagnostic(self):
         start = b'@nix {"action":"start","level":3,"id":1,"parent":0,"text":"work","type":0}\n'
         stop = b'@nix {"action":"stop","id":1}\n'
@@ -128,6 +169,12 @@ class DevDsk(unittest.TestCase):
                             b'stonebark: expected forceSSL=false, got true')
         stone = subprocess.CompletedProcess([], 1, b'', pair + tls)
         self.assertTrue(d.rejected(stone, 'stonebark'))
+        compression = tls.replace(b'stonebark: expected forceSSL=false, got true',
+                                  b'iso: expected zstd -Xcompression-level 4, got zstd -Xcompression-level 3')
+        self.assertTrue(d.rejected(subprocess.CompletedProcess([], 1, b'', pair + compression), 'iso'))
+        for bad in (tls, error, compression * 2, compression.replace(b'level 3', b'level 2')):
+            with self.assertRaises(d.Failure):
+                d.rejected(subprocess.CompletedProcess([], 1, b'', pair + bad), 'iso')
         with self.assertRaises(d.Failure):
             d.rejected(stone)
         with self.assertRaises(d.Failure):
@@ -179,6 +226,26 @@ class DevDsk(unittest.TestCase):
                         self.assertRaises(d.Failure):
                     d.snapshot(Path(tmp) / 'missing', b'{}', 'stonebark')
 
+    def test_iso_snapshot(self):
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            src = Path(tmp) / 'source'
+            key = Path('common/users/authorized-key.pub')
+            paths = set(d.tracked()) - {str(key)}
+            with patch.object(d, 'tracked', return_value=sorted(paths)):
+                d.snapshot(src, b'{}', 'iso')
+            self.assertEqual({str(p.relative_to(src)) for p in src.rglob('*') if p.is_file()}, {
+                'flake.nix', 'modules/flake-compat.nix', 'modules/shared/lib.nix',
+                'tests/synthetic/devdsk.nix', 'tests/synthetic/public.json', *map(str, d.FILES),
+                'common/core/core.nix', 'common/utility/host-spec.nix', 'hosts/iso/iso.nix',
+                'common/users/user-primary.nix', str(key),
+            })
+            self.assertEqual((src / key).read_bytes(), b'')
+            self.assertNotIn(b'inputs =', (src / 'flake.nix').read_bytes())
+            for name in (*d.FILES, 'hosts/iso/iso.nix'):
+                with patch.object(d, 'tracked', return_value=sorted(paths - {str(name)})), \
+                        self.assertRaises(d.Failure):
+                    d.snapshot(Path(tmp) / 'missing', b'{}', 'iso')
+
     def test_isolation(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
             work = Path(tmp)
@@ -216,10 +283,10 @@ class DevDsk(unittest.TestCase):
 
     def test_target_selection(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
-            for target in ('stonebark', 'DevDsk', 'iso', '', 'stonebark; abort'):
+            for target in ('stonebark', 'DevDsk', 'iso', 'ISO', '', 'stonebark; abort'):
                 result = subprocess.run([sys.executable, '-I', '-B', 'tools/devdsk.py', tmp + '/missing', target],
                                         env=dict(os.environ, TMPDIR=tmp), capture_output=True, timeout=15)
-                expected = (b'invalid prepared store\n' if target in ('DevDsk', 'stonebark')
+                expected = (b'invalid prepared store\n' if target in ('DevDsk', 'stonebark', 'iso')
                             else b'unsupported target\n')
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b'', expected))
             self.assertEqual(os.listdir(tmp), [])

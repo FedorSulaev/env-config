@@ -1,4 +1,4 @@
-"""Evaluate synthetic DevDsk or Stonebark derivations without building them."""
+"""Evaluate synthetic DevDsk, Stonebark or ISO derivations without building them."""
 import hashlib
 import json
 import os
@@ -79,6 +79,7 @@ def record(store, data, target='DevDsk'):
     names = {
         'DevDsk': rb'home-manager-generation',
         'stonebark': rb'nixos-system-test-node-[0-9]{2}\.[0-9]{2}\.[0-9]{8}\.[0-9a-f]{7}',
+        'iso': rb'nixos-minimal-[0-9]{2}\.[0-9]{2}\.[0-9]{8}\.[0-9a-f]{7}-x86_64-linux\.iso',
     }
     require(target in names, 'unsupported target')
     match = re.fullmatch(rb'\{"drvPath":"(' + PREFIX + names[target] + rb'\.drv)",'
@@ -91,10 +92,42 @@ def record(store, data, target='DevDsk'):
     return data
 
 
+# The pinned installer sets initialHashedPassword alongside the synthetic
+# hashedPassword. Match the complete diagnostic, including the fixture values.
+ISO_WARNING = b"""evaluation warning: The user 'root' has multiple of the options
+                    `initialHashedPassword`, `hashedPassword`, `initialPassword`, `password`
+                    & `hashedPasswordFile` set to a non-null value.
+
+                    If multiple of these password options are set at the same time then a
+                    specific order of precedence is followed, which can lead to surprising
+                    results. The order of precedence differs depending on whether the
+                    {option}`users.mutableUsers` option is set.
+
+                    If the option {option}`users.mutableUsers` is
+                    `true`, then the order of precedence is as shown
+                    below, where values on the left are overridden by values on the right:
+                    {option}`initialHashedPassword` -> {option}`initialPassword` -> {option}`hashedPassword` -> {option}`password` -> {option}`hashedPasswordFile`
+
+                    The values of these options are:
+                    * users.users."root".hashedPassword: "!"
+                    * users.users."root".hashedPasswordFile: null
+                    * users.users."root".password: null
+                    * users.users."root".initialHashedPassword: ""
+                    * users.users."root".initialPassword: null
+"""
+
+
+def positive(result, target):
+    expected = ISO_WARNING if target == 'iso' else b''
+    require(result.returncode == 0 and result.stderr == expected, f'{target} evaluation failed')
+    return result.stdout
+
+
 def rejected(result, target='DevDsk'):
     expected = {
         'DevDsk': 'DevDsk: expected wrong-platform, got x86_64-linux',
         'stonebark': 'stonebark: expected forceSSL=false, got true',
+        'iso': 'iso: expected zstd -Xcompression-level 4, got zstd -Xcompression-level 3',
     }
 
     def unique(pairs):
@@ -130,6 +163,8 @@ def rejected(result, target='DevDsk'):
 
 
 TARGET_FILES = {
+    'iso': {'hosts/iso/iso.nix', 'common/users/user-primary.nix',
+            'common/core/core.nix', 'common/utility/host-spec.nix'},
     'DevDsk': {'hosts/dev-dsk/dev-dsk-home-manager.nix',
                'hosts/common/home-manager/modules/tmux-module/tmux-dev-dsk.nix'},
     'stonebark': {
@@ -148,8 +183,9 @@ def snapshot(src, graph, target='DevDsk'):
     names = {'flake.nix', 'modules/flake-compat.nix', 'modules/shared/lib.nix',
              'tests/synthetic/devdsk.nix', *map(str, FILES), *TARGET_FILES[target]}
     require(names.issubset(paths) and len(paths) == len(set(paths)), 'incomplete or ambiguous index')
-    names.update(p for p in paths if p.startswith('hosts/common/home-manager/')
-                 and p.endswith(('.nix', '.lua')) and not p.endswith(('/tmux-breezora.nix', '/tmux-dev-dsk.nix')))
+    if target != 'iso':
+        names.update(p for p in paths if p.startswith('hosts/common/home-manager/')
+                     and p.endswith(('.nix', '.lua')) and not p.endswith(('/tmux-breezora.nix', '/tmux-dev-dsk.nix')))
     for name in sorted(names):
         regular(name)
         path = Path(name)
@@ -165,6 +201,9 @@ def snapshot(src, graph, target='DevDsk'):
         dest = src / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         require(dest.write_bytes(data) == len(data), 'short snapshot write')
+    if target == 'iso':
+        # user-primary.nix reads this relative path. Never copy a checkout key.
+        (src / 'common/users/authorized-key.pub').touch(exist_ok=False)
     require((src / 'tests/synthetic/public.json').write_bytes(graph) == len(graph), 'short graph write')
 
 
@@ -211,9 +250,7 @@ def evaluate(name, target='DevDsk'):
            '--eval', '--read-write-mode', '--strict', '--json', '--expr', EXPR,
            '--argstr', 'path', path[:-1], '--argstr', 'narHash', nar[:-1],
            '--argstr', 'target', target, '--arg', 'negative']
-    result = run(*cmd, 'false')
-    require(result.returncode == 0 and not result.stderr, f'{target} evaluation failed')
-    data = record(store, result.stdout, target)
+    data = record(store, positive(run(*cmd, 'false'), target), target)
     require(rejected(run(*cmd, 'true', '--log-format', 'internal-json'), target), 'missing rejection')
     return data
 
@@ -223,7 +260,7 @@ if __name__ == '__main__':
     try:
         require(len(sys.argv) in (2, 3) and sys.flags.isolated and sys.executable.startswith('/nix/store/')
                 and os.getuid() and os.uname().machine == 'x86_64' and sys.platform == 'linux',
-                'use ./tools/run python3 -I -B tools/devdsk.py PREPARED_STORE [DevDsk|stonebark] on x86_64 Linux')
+                'use ./tools/run python3 -I -B tools/devdsk.py PREPARED_STORE [DevDsk|stonebark|iso] on x86_64 Linux')
         emit(evaluate(*sys.argv[1:]))
     except (Failure, OSError, ValueError) as error:
         sys.exit(str(error))
