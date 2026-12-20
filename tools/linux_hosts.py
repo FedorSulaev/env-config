@@ -1,0 +1,129 @@
+"""Build and query only the freshly evaluated synthetic Stonebark hosts file."""
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+
+sys.path.insert(0, 'tools')
+import devdsk
+from m1_common import Failure, capture, emit, regular, require, run_process
+from test_synthetic import tool
+
+
+NAMES = [service + b'.example.invalid' for service in (b'budget', b'files', b'agent')]
+
+
+def mounts(store, root, listing, data):
+    graph = json.loads(data)
+    require(isinstance(graph, dict) and (json.dumps(graph, separators=(',', ':')) + '\n').encode() == data,
+            'invalid resolver graph')
+    require(listing.endswith(b'\n'), 'short closure')
+    paths = listing[:-1].split(b'\n')
+    require(all(re.fullmatch(devdsk.PREFIX + rb'[A-Za-z0-9+._=-]+', p) for p in paths) and
+            len(paths) == len(graph) and {p.decode() for p in paths} == graph.keys(), 'invalid closure')
+    seen, todo, args = set(), {root}, []
+    while todo:
+        path = todo.pop()
+        entry = graph.get(path)
+        refs = entry.get('references') if isinstance(entry, dict) else None
+        require(isinstance(refs, list) and all(isinstance(p, str) and p in graph for p in refs)
+                and len(set(refs)) == len(refs), 'invalid resolver references')
+        seen.add(path)
+        todo.update(set(refs) - seen)
+        physical = store / path[1:]
+        require(stat.S_ISDIR(physical.lstat().st_mode) and physical.resolve(strict=True) == physical,
+                'indirect resolver path')
+        args.extend(['--ro-bind', physical, path])
+    require(seen == graph.keys(), 'unrelated resolver path')
+    return args
+
+
+class BackendAnswer(Failure):
+    """Only a complete lookup of the deliberately wrong budget address."""
+
+
+def answer(result, name):
+    require(result.returncode == 0 and not result.stderr, f'lookup failed for {name.decode()}')
+    suffix = rb'[ \t]+' + re.escape(name) + rb'\n'
+    if name == NAMES[0] and re.fullmatch(rb'192\.0\.2\.21' + suffix, result.stdout):
+        raise BackendAnswer('unexpected answer for budget.example.invalid: 192.0.2.21')
+    require(re.fullmatch(rb'192\.0\.2\.10' + suffix, result.stdout), f'unexpected answer for {name.decode()}')
+
+
+def lookups(bindings, root, hosts):
+    def lookup(name, data):
+        with os.fdopen(os.memfd_create('hosts'), 'wb', buffering=0) as stream:
+            require(stream.write(data) == len(data) and stream.seek(0) == 0, 'short hosts write')
+            fd = stream.fileno()
+            return run_process(tool('bwrap'), '--unshare-user', '--unshare-net', '--unshare-pid',
+                               '--unshare-ipc', '--unshare-uts', '--disable-userns', '--cap-drop', 'ALL',
+                               '--new-session', '--die-with-parent', '--chdir', '/', *bindings,
+                               '--ro-bind-data', str(fd), '/etc/hosts', '--', root + '/bin/getent',
+                               '-s', 'files', 'hosts', name, pass_fds=(fd,), env={}, timeout=5)
+
+    budget = NAMES[0]
+    missing = lookup(budget, b'127.0.0.1 localhost\n')
+    require((missing.returncode, missing.stdout, missing.stderr) == (2, b'', b''), 'expected missing entry')
+    wrong = lookup(budget, b'192.0.2.21 ' + budget + b'\n')
+    try:
+        answer(wrong, budget)
+    except BackendAnswer:
+        pass
+    else:
+        raise Failure('accepted wrong budget address')
+    for name in NAMES:
+        answer(lookup(name, hosts), name)
+
+
+def read_hosts(path):
+    regular(path)
+    info = path.lstat()
+    require(info.st_nlink == 1 and 0 < info.st_size <= 65536, 'invalid hosts output')
+    hosts = path.read_bytes()
+    require(len(hosts) == info.st_size, 'short hosts read')
+    return hosts
+
+
+def check(name):
+    store = devdsk.prepared(name)
+    require(not os.stat(tool('bwrap')).st_mode & (stat.S_ISUID | stat.S_ISGID), 'need rootless bwrap')
+    target = 'stonebark-hosts'
+    data = devdsk.record(store, devdsk.evaluate(name, target), target)
+    paths = json.loads(data)
+    output, resolver = paths['output'], paths['getent']
+    home = tempfile.mkdtemp(prefix='linux.', dir=store.parent)
+
+    def nix(*args):
+        return capture(tool('nix'), '--extra-experimental-features', 'nix-command', '--quiet',
+                       '--store', store, '--option', 'builders', '', '--option', 'substituters', '',
+                       '--option', 'sandbox', 'true', '--option', 'sandbox-fallback', 'false',
+                       '--option', 'sandbox-paths', '', '--option', 'download-attempts', '1',
+                       '--option', 'require-sigs', 'true', '--max-jobs', '1', '--cores', '1', *args,
+                       env=dict(HOME=home, TMPDIR=home, NIX_CONF_DIR=home))
+
+    deps = paths['stdenvNoCC'], resolver
+    require(not nix('copy', '--from', 'https://cache.nixos.org', *deps), 'unexpected copy output')
+    require(not nix('--offline', 'store', 'verify', '-r', '--sigs-needed', '1', *deps), 'unexpected verify output')
+    require(Path(output).name not in os.listdir(store / 'nix/store'), 'preexisting hosts output')
+    out = nix('--offline', 'build', '--no-link', '--print-out-paths', paths['drvPath'] + '^out')
+    require(out == (output + '\n').encode(), 'unexpected build output')
+    hosts = read_hosts(store / output[1:])
+    bindings = mounts(store, resolver, nix('--offline', 'path-info', '-r', resolver),
+                      nix('--offline', 'path-info', '-r', '--json', '--json-format', '1', resolver))
+    lookups(bindings, resolver, hosts)
+    emit(data + b'built: ' + out + b'budget controls: absent (2), rejected 192.0.2.21\n' +
+         b''.join(name + b' -> 192.0.2.10\n' for name in NAMES))
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    try:
+        require(len(sys.argv) == 2 and sys.flags.isolated and sys.executable.startswith('/nix/store/')
+                and sys.platform == 'linux' and os.uname().machine == 'x86_64' and os.getuid() == os.geteuid() != 0,
+                'usage: ./tools/run python3 -I -B tools/linux_hosts.py PREPARED_STORE (non-root x86_64 Linux)')
+        check(sys.argv[1])
+    except (Failure, OSError, ValueError) as error:
+        sys.exit(str(error))

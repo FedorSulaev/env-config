@@ -191,6 +191,32 @@ for `breezora`, `x86_64-linux` otherwise).
 No build, activation or runtime test. Discard your store and `devdsk.*` scratch
 only after all users have exited, including on failure or timeout.
 
+## Build and query the synthetic hosts file (non-root x86_64 Linux)
+
+Use the same prerequisites, including the lock and isolated schema checks,
+with a **fresh** prepared store. Run this instead of evaluating separately.
+Allow a few GiB of scratch and 2 GiB RAM. Require local Nix sandboxing,
+rootless Bubblewrap, nested namespaces, memfd and access to the signed cache.
+Do not relax isolation or trust settings if a check fails.
+
+```sh
+./tools/run python3 -I -B tools/test_linux_hosts.py  # offline controls
+./tools/run python3 -I -B tools/linux_hosts.py "$TMPDIR/store"
+```
+
+After isolated `stonebark-hosts` evaluation, copy only the `stdenvNoCC` and
+`getent` closures from `https://cache.nixos.org` into that store. Verify their
+signatures and build only the evaluated hosts file and its small dependencies
+offline (sandbox required, one job/core, no links). Each `getent -s files hosts`
+gets a fresh network-isolated root with only the resolver closure and read-only
+hosts data. Require exit 0, empty stderr, the evaluation record, build path,
+absent (exit 2) and wrong-IP budget controls, and `192.0.2.10` for budget,
+files and agent under `example.invalid`. No DNS, services, boot or installation.
+
+Allow 120 seconds per Nix command and five per lookup. Only discard the
+consumed store and `devdsk.*` and `linux.*` scratch after verifying all
+users exited, especially after failures or timeouts. Never use host GC.
+
 ## Tool versions
 
 To inspect the selected package versions, including statix (no `--version`):
