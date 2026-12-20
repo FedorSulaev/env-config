@@ -1,0 +1,203 @@
+"""Evaluate only the synthetic DevDsk activation derivation, never build it."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+
+sys.path.insert(0, 'tools')
+import sources
+from m1_common import Failure, capture, emit, regular, require, run_process, tracked
+from test_synthetic import FILES, tool
+
+
+def prepared(name):
+    store = Path(name)
+    try:
+        require(re.fullmatch(r'(/[A-Za-z0-9_.-]+)+', name) and str(store) == name and
+                str(store.parent) == os.environ.get('TMPDIR') and '..' not in store.parts and
+                store.parts[1] not in ('nix', 'dev', 'proc', 'sys'), 'path')
+        marker = store / '.fixture-store'
+        regular(marker)
+        for path in (store.parent, store):
+            info = path.lstat()
+            require(info.st_uid == os.getuid() and info.st_mode & 0o777 == 0o700, 'private')
+        info = marker.lstat()
+        require(info.st_nlink == 1 and not info.st_size and '.fixture-store.pending' not in os.listdir(store),
+                'marker')
+        db = store / 'nix/var/nix/db/db.sqlite'
+        regular(db)
+        require(db.lstat().st_size and db.lstat().st_nlink == 1 and
+                stat.S_ISDIR((store / 'nix/store').lstat().st_mode), 'database')
+    except (Failure, OSError):
+        raise Failure('invalid prepared store') from None
+    return store
+
+
+def inventory(store, pins):
+    root = store / 'nix/store'
+    expected = {Path(p).name for p in pins} | {'.links'}
+    require(set(os.listdir(root)) == expected and
+            all(stat.S_ISDIR((root / p).lstat().st_mode) for p in expected) and
+            not os.listdir(root / '.links'), 'unexpected physical store inventory')
+
+
+PREFIX = rb'/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-'
+
+
+def isolated(store, home, *cmd, source=None):
+    env = dict(HOME=str(home), NIX_CONF_DIR=str(home), TMPDIR=str(home))
+    # Query the pinned runtime read-only. Don't grant the evaluator the host store.
+    runtime = capture(tool('nix-store'), '--extra-experimental-features', 'read-only-local-store',
+                      '--store', 'local?read-only=true', '-qR', Path(cmd[0]).parents[1], env=env)
+    rules = ['--landlock-access', 'fs:read-file,read-dir,execute,write-file,remove-file,remove-dir,'
+             'make-dir,make-reg,make-sym,make-fifo,make-char,make-block,make-sock,refer,truncate']
+    for path in runtime.splitlines():
+        require(re.fullmatch(PREFIX + rb'[A-Za-z0-9+._=-]+', path), 'unexpected runtime path')
+        rules.extend(['--landlock-rule', f'path-beneath:read-file,read-dir,execute:{path.decode()}'])
+    for path in ('/proc/self/maps', '/proc/stat', '/dev/null'):
+        rules.extend(['--landlock-rule', f'path-beneath:read-file:{path}'])
+    if source:
+        rules.extend(['--landlock-rule', f'path-beneath:read-file,read-dir:{source}'])
+    for path in (home, store):
+        rules.extend(['--landlock-rule', 'path-beneath:read-file,read-dir,write-file,make-reg,'
+                      f'make-dir,remove-file,remove-dir,truncate,refer,make-sym:{path}'])
+    trace = Path(tempfile.mkdtemp(dir=home.parent)) / 'network'
+    result = run_process(tool('unshare'), '-Ucn', tool('strace'), '-f', '-qq', '--seccomp-bpf',
+                         '--kill-on-exit', '-o', trace, '-e', 'trace=%network', '-e', 'inject=socket:error=EPERM',
+                         tool('setpriv'), '--nnp', *rules, *cmd, env=env)
+    regular(trace)
+    info = trace.lstat()
+    require(info.st_nlink == 1 and not info.st_size and trace.read_bytes() == b'', 'network trace failed')
+    return result
+
+
+def record(store, data):
+    match = re.fullmatch(rb'\{"drvPath":"(' + PREFIX + rb'home-manager-generation\.drv)",'
+                         rb'"system":"x86_64-linux","target":"DevDsk"\}\n', data)
+    require(match, 'unexpected DevDsk result')
+    path = store / match[1][1:].decode()
+    regular(path)
+    info = path.lstat()
+    require(info.st_size and info.st_nlink == 1, 'invalid local derivation')
+    return data
+
+
+def rejected(result):
+    def unique(pairs):
+        require(len(dict(pairs)) == len(pairs), 'duplicate diagnostic field')
+        return dict(pairs)
+
+    require(result.returncode == 1 and not result.stdout and result.stderr.endswith(b'\n'),
+            'expected a Nix rejection')
+    active = set()
+    errors = []
+    for line in result.stderr[:-1].split(b'\n'):
+        require(line.startswith(b'@nix '), 'unexpected diagnostic')
+        row = json.loads(line[5:].decode(), object_pairs_hook=unique)
+        require(isinstance(row, dict), 'invalid record')
+        if row.get('action') == 'start':
+            require(row.keys() == {'action', 'id', 'level', 'parent', 'type', 'text'} and
+                    all(type(row[k]) is int and row[k] >= 0 for k in ('id', 'level', 'parent', 'type'))
+                    and isinstance(row['text'], str) and row['id'] not in active, 'invalid start')
+            active.add(row['id'])
+        elif row.get('action') == 'stop':
+            require(row.keys() == {'action', 'id'} and type(row['id']) is int and row['id'] in active,
+                    'invalid stop')
+            active.remove(row['id'])
+        else:
+            require(row.keys() == {'action', 'level', 'msg', 'raw_msg', 'file', 'line', 'column'} and
+                    row['action'] == 'msg' and type(row['level']) is int and row['level'] == 0 and
+                    isinstance(row['msg'], str) and row['msg'] and
+                    all(row[k] is None for k in ('file', 'line', 'column')), 'invalid error')
+            errors.append(row['raw_msg'])
+    require(not active and errors == ['DevDsk: expected wrong-platform, got x86_64-linux'],
+            'unexpected evaluation diagnostic')
+    return True
+
+
+def snapshot(src, graph):
+    paths = tracked()
+    names = {'flake.nix', 'modules/flake-compat.nix', 'modules/shared/lib.nix',
+             'hosts/dev-dsk/dev-dsk-home-manager.nix', 'tests/synthetic/devdsk.nix', *map(str, FILES)}
+    require(names.issubset(paths) and len(paths) == len(set(paths)), 'incomplete or ambiguous index')
+    names.update(p for p in paths if p.startswith('hosts/common/home-manager/')
+                 and p.endswith(('.nix', '.lua')) and not p.endswith('/tmux-breezora.nix'))
+    for name in sorted(names):
+        regular(name)
+        path = Path(name)
+        info = path.lstat()
+        require(info.st_nlink == 1, 'unsafe source')
+        data = path.read_bytes()
+        require(len(data) == info.st_size, 'incomplete source')
+        if name == 'flake.nix':
+            # Keep the actual output function, not the input declarations.
+            marker = b'\n  outputs =\n'
+            require(data.count(marker) == 1, 'unexpected root flake')
+            data = b'{' + marker + data.partition(marker)[2]
+        dest = src / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        require(dest.write_bytes(data) == len(data), 'short snapshot write')
+    require((src / 'tests/synthetic/public.json').write_bytes(graph) == len(graph), 'short graph write')
+
+
+EXPR = '''
+  { path, narHash, negative }:
+  let src = builtins.fetchTree { type = "path"; inherit path narHash; };
+  in import (src + "/tests/synthetic/devdsk.nix") negative
+'''
+
+
+def evaluate(name):
+    store = prepared(name)
+    tempfile.tempdir = str(store.parent)
+    graph = sources.project()
+    require(hashlib.sha256(graph).hexdigest() == sources.GRAPH, 'unexpected public graph')
+    pins = {n['path']: n['narHash'] for n in json.loads(graph)['nodes'].values()}
+    inventory(store, pins)
+    work = Path(tempfile.mkdtemp(prefix='devdsk.', dir=store.parent))
+    src = work / 'source'
+    snapshot(src, graph)
+    opts = ['--store', store, '--option', 'builders', '', '--option', 'max-jobs', '0',
+            '--option', 'substituters', '', '--option', 'substitute', 'false',
+            '--option', 'allow-import-from-derivation', 'false']
+
+    def run(*cmd, source=None):
+        return isolated(store, Path(tempfile.mkdtemp(dir=work)), *cmd, source=source)
+
+    def nix(*args, source=None):
+        result = run(tool('nix'), '--extra-experimental-features', 'nix-command', '--offline',
+                     *opts, *args, source=source)
+        require(result.returncode == 0 and not result.stderr, f'store command failed: {args[0]}')
+        return result.stdout
+
+    info = json.loads(nix('path-info', '--all', '--json', '--json-format', '1'))
+    require({k: v['narHash'] for k, v in info.items()} == pins, 'unexpected store inventory')
+    require(not nix('--quiet', 'store', 'verify', '--all', '--no-trust'), 'unexpected verification output')
+    path = nix('store', 'add', '--name', 'source', src, source=src)
+    nar = nix('hash', 'path', src, source=src)
+    require(re.fullmatch(PREFIX + b'source\n', path) and re.fullmatch(rb'sha256-[A-Za-z0-9+/]{43}=\n', nar),
+            'invalid snapshot')
+    cmd = [tool('nix-instantiate'), *opts, '--extra-experimental-features', 'flakes',
+           '--pure-eval', '--restrict-eval', '--option', 'allowed-uris', 'path:/nix/store',
+           '--eval', '--read-write-mode', '--strict', '--json', '--expr', EXPR,
+           '--argstr', 'path', path[:-1], '--argstr', 'narHash', nar[:-1], '--arg', 'negative']
+    result = run(*cmd, 'false')
+    require(result.returncode == 0 and not result.stderr, 'DevDsk evaluation failed')
+    data = record(store, result.stdout)
+    require(rejected(run(*cmd, 'true', '--log-format', 'internal-json')), 'missing platform rejection')
+    return data
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    try:
+        require(len(sys.argv) == 2 and sys.flags.isolated and sys.executable.startswith('/nix/store/')
+                and os.getuid() and os.uname().machine == 'x86_64' and sys.platform == 'linux',
+                'use ./tools/run python3 -I -B tools/devdsk.py PREPARED_STORE on x86_64 Linux')
+        emit(evaluate(sys.argv[1]))
+    except (Failure, OSError, ValueError) as error:
+        sys.exit(str(error))
