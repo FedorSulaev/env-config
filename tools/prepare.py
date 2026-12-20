@@ -17,7 +17,7 @@ import sources
 from m1_common import Failure, capture, regular, require
 
 
-def destination(name):
+def validate_destination(name):
     root = os.environ.get('TMPDIR', '')
     store = Path(name)
     require(re.fullmatch(r'(/[A-Za-z0-9_.-]+)+', name) and str(store) == name and
@@ -27,6 +27,11 @@ def destination(name):
         info = parent.lstat()
         require(stat.S_ISDIR(info.st_mode), 'indirect scratch path')
     require(info.st_uid == os.getuid() and info.st_mode & 0o777 == 0o700, 'need private TMPDIR')
+    return store
+
+
+def destination(name):
+    store = validate_destination(name)
     store.mkdir(mode=0o700)
     return store
 

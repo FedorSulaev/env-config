@@ -1,0 +1,197 @@
+"""Exercise the recipes offline, replacing only the expensive CLI entry points."""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, 'tools')
+import evaluations
+import linux_hosts
+from m1_common import Failure, capture, run_process
+from test_synthetic import tool
+
+
+# Each child proves dispatch on the same fresh store, without network or Nix builds.
+STAGE = '''
+if __name__ == '__main__':
+    import os, sys
+    from pathlib import Path
+    root = Path(os.environ['TMPDIR'])
+    assert root == Path.home() and root.stat().st_mode & 0o777 == 0o700
+    assert 'CANARY' not in os.environ
+    assert set(os.listdir('/proc/self/fd')) == set('0123')  # including listdir
+    stage = Path(__file__).stem
+    with open('log', 'a') as log:
+        print(stage, root, file=log)
+    store = root / 'store'
+    if stage == 'test_synthetic':
+        assert not store.exists()
+        print('"synthetic-v1"')
+    else:
+        assert sys.argv[1:] == [str(store)]
+        if stage == 'prepare':
+            (store / 'nix/store').mkdir(parents=True)
+            db = store / 'nix/var/nix/db/db.sqlite'
+            db.parent.mkdir(parents=True)
+            db.write_bytes(b'fresh')
+            (store / '.fixture-store').touch()
+        else:
+            assert (store / 'nix/var/nix/db/db.sqlite').read_bytes() == b'fresh'
+            if stage == 'linux_hosts':
+                (store / 'nix/store' / ('0' * 32 + '-hosts.drv')).write_bytes(b'drv')
+            sys.stdout.buffer.write(Path(stage).read_bytes())
+    sys.exit(0)
+'''
+
+
+def namespace_probe():
+    # Run inside the Linux child under the recipe's subreaper. Replace the
+    # resolver command with pinned coreutils, retaining the namespace setup.
+    home = os.environ['HOME']
+    paths = capture(tool('nix-store'), '--extra-experimental-features', 'read-only-local-store',
+                    '--store', 'local?read-only=true', '-qR', Path(tool('true')).parents[1],
+                    env=dict(HOME=home, NIX_CONF_DIR=home))
+    bindings = []
+    for path in paths.splitlines():
+        assert re.fullmatch(linux_hosts.devdsk.PREFIX + rb'[A-Za-z0-9+._=-]+', path)
+        bindings.extend(['--ro-bind', path, path])
+
+    def probe(*args, **kwargs):
+        prefix = args[:args.index('--') + 1]
+        missing = run_process(*prefix, tool('ls'), '/absent', **kwargs)
+        assert missing.returncode == 2 and b'/absent' in missing.stderr
+        result = run_process(*prefix, tool('true'), **kwargs)
+        assert (result.returncode, result.stdout, result.stderr) == (0, b'', b'')
+        raise StopIteration
+
+    linux_hosts.run_process = probe
+    try:
+        linux_hosts.lookups(bindings, '/unused', b'')
+    except StopIteration:
+        return
+    raise AssertionError('missing probe')
+
+
+class Systems(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = dict(PATH=os.environ['PATH'], HOME=str(self.repo), TMPDIR=str(self.repo), CANARY='test')
+        shutil.copy('justfile', self.repo)
+        (self.repo / 'tools').mkdir()
+        for path in Path('tools').glob('*.py'):
+            text = path.read_text()
+            if path.stem in ('test_synthetic', 'prepare', 'evaluations', 'linux_hosts'):
+                text = STAGE + text
+            (self.repo / path).write_text(text)
+        (self.repo / 'test.nix').write_text('{ }\n')
+        (self.repo / 'test.sh').write_text('true\n')
+        for cmd in (['init', '-q', '--template='], ['add', '.']):
+            subprocess.run(['git', *cmd], cwd=self.repo, env=self.env, check=True, timeout=5)
+
+        prefix = '/nix/store/' + '0' * 32 + '-'
+        data = b''
+        for target, name in [('DevDsk', 'home-manager-generation'),
+                             ('stonebark', 'nixos-system-test-node-26.11.20261220.054708a'),
+                             ('iso', 'nixos-minimal-26.11.20261220.054708a-x86_64-linux.iso'),
+                             ('breezora', 'darwin-system-26.11.4748a9b')]:
+            system = 'aarch64-darwin' if target == 'breezora' else 'x86_64-linux'
+            data += f'{{"drvPath":"{prefix}{name}.drv","system":"{system}","target":"{target}"}}\n'.encode()
+        (self.repo / 'evaluations').write_bytes(data)
+        hosts = (f'{{"drvPath":"{prefix}hosts.drv","getent":"{prefix}getent-glibc-2.42-1",'
+                 f'"output":"{prefix}hosts","stdenvNoCC":"{prefix}stdenv-linux-no-cc",'
+                 f'"system":"x86_64-linux","target":"stonebark-hosts"}}\nbuilt: {prefix}hosts\n'
+                 'budget controls: absent (2), rejected 192.0.2.21\n' + ''.join(
+                     f'{n}.example.invalid -> 192.0.2.10\n' for n in ('budget', 'files', 'agent'))).encode()
+        (self.repo / 'linux_hosts').write_bytes(hosts)
+        self.data, self.hosts = data, hosts
+
+    def just(self, *args):
+        return subprocess.run(['just', *args], cwd=self.repo, env=self.env, capture_output=True, timeout=30)
+
+    def test_dispatch(self):
+        static = self.just('static')
+        self.assertEqual(static.returncode, 0, static.stderr)
+        seen = set()
+        for mode, stages, out in [('evaluation', ['evaluations'], self.data),
+                                  ('linux-integration', ['linux_hosts'], self.hosts),
+                                  ('check', ['evaluations', 'linux_hosts'], static.stdout + self.data + self.hosts)]:
+            result = self.just(mode)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((result.stderr, result.stdout), (b'', out))
+            log = self.repo / 'log'
+            names, roots = zip(*(line.split() for line in log.read_text().splitlines()))
+            self.assertEqual(list(names), ['test_synthetic', 'prepare', *stages])
+            self.assertEqual(set(roots), {roots[0]})
+            self.assertNotIn(roots[0], seen)
+            seen.add(roots[0])
+            self.assertFalse(Path(roots[0]).exists())
+            log.unlink()
+
+    def test_namespace_exit(self):
+        path = self.repo / 'tools/linux_hosts.py'
+        probe = "sys.path.insert(0, 'tools'); import test_systems; test_systems.namespace_probe()"
+        path.write_text(path.read_text().replace('sys.exit(0)', probe + '; sys.exit(0)', 1))
+        result = self.just('linux-integration')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((result.stdout, result.stderr), (self.hosts, b''))
+
+    def test_live_reader(self):
+        root = self.repo / 'work'
+        root.mkdir()
+        with subprocess.Popen([sys.executable, '-I', '-B', '-'], cwd=root, stdin=subprocess.PIPE) as reader:
+            with self.assertRaisesRegex(Failure, 'unexpected descendant'):
+                evaluations.cleanup(root, root.lstat())
+            reader.communicate(timeout=5)
+        self.assertTrue(root.is_dir())
+
+    def test_cleanup_denied(self):
+        path = self.repo / 'tools/m1_systems.py'
+        path.write_text(path.read_text() + '''
+def deny(event, args):
+    if event == 'shutil.rmtree':
+        raise PermissionError('cleanup denied')
+sys.addaudithook(deny)
+''')
+        result = self.just('linux-integration')
+        self.assertEqual((result.returncode, result.stdout), (1, b''))
+        self.assertIn(b'cleanup denied', result.stderr)
+        root, = self.repo.glob('systems.*')
+        self.assertIn(b'check retained scratch ' + os.fsencode(root), result.stderr)
+        self.assertTrue((root / 'store/.fixture-store').exists())
+
+    def test_stop(self):
+        (self.repo / 'test.nix').write_text('let')
+        self.assertNotEqual(self.just('check').returncode, 0)
+        self.assertFalse((self.repo / 'log').exists())
+        for mode, stage, data in [('evaluation', 'evaluations', self.data), ('linux-integration', 'linux_hosts', self.hosts)]:
+            for bad in (b'', data[:-1], data * 2, data.replace(b'linux', b'other')):
+                (self.repo / stage).write_bytes(bad)
+                result = self.just(mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'check retained scratch', result.stderr)
+                self.assertFalse(result.stdout)
+            self.assertNotEqual(self.just('--set', 'm1', 'true', mode).returncode, 0)
+
+    def test_incomplete(self):
+        for stage, fault in [('test_synthetic', 'print("extra")'), ('prepare', 'sys.exit(0)'),
+                             ('evaluations', 'print("warning", file=sys.stderr)'), ('linux_hosts', 'sys.exit(7)')]:
+            path = self.repo / 'tools' / (stage + '.py')
+            text = path.read_text()
+            anchor = 'store = root' if stage == 'prepare' else 'sys.exit(0)'
+            path.write_text(text.replace(anchor, fault + '; ' + anchor, 1))
+            result = self.just('check')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'check retained scratch', result.stderr)
+            self.assertNotIn(b'drvPath', result.stdout)
+            log = self.repo / 'log'
+            self.assertEqual(log.read_text().splitlines()[-1].split()[0], stage)
+            path.write_text(text)
+            log.unlink()
+
+
+if __name__ == '__main__':
+    unittest.main()

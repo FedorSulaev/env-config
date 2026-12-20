@@ -58,7 +58,9 @@ def lookups(bindings, root, hosts):
         with os.fdopen(os.memfd_create('hosts'), 'wb', buffering=0) as stream:
             require(stream.write(data) == len(data) and stream.seek(0) == 0, 'short hosts write')
             fd = stream.fileno()
-            return run_process(tool('bwrap'), '--unshare-user', '--unshare-net', '--unshare-pid',
+            # getent runs alone. Make it namespace PID 1 so Bubblewrap waits
+            # for it directly instead of orphaning a namespace reaper.
+            return run_process(tool('bwrap'), '--unshare-user', '--unshare-net', '--unshare-pid', '--as-pid-1',
                                '--unshare-ipc', '--unshare-uts', '--disable-userns', '--cap-drop', 'ALL',
                                '--new-session', '--die-with-parent', '--chdir', '/', *bindings,
                                '--ro-bind-data', str(fd), '/etc/hosts', '--', root + '/bin/getent',
@@ -114,8 +116,12 @@ def check(name):
     bindings = mounts(store, resolver, nix('--offline', 'path-info', '-r', resolver),
                       nix('--offline', 'path-info', '-r', '--json', '--json-format', '1', resolver))
     lookups(bindings, resolver, hosts)
-    emit(data + b'built: ' + out + b'budget controls: absent (2), rejected 192.0.2.21\n' +
-         b''.join(name + b' -> 192.0.2.10\n' for name in NAMES))
+    emit(report(data, out))
+
+
+def report(data, out):
+    return (data + b'built: ' + out + b'budget controls: absent (2), rejected 192.0.2.21\n' +
+            b''.join(name + b' -> 192.0.2.10\n' for name in NAMES))
 
 
 if __name__ == '__main__':

@@ -241,6 +241,29 @@ Allow 120 seconds per Nix command and five per lookup. Only discard the
 consumed store and `devdsk.*` and `linux.*` scratch after verifying all
 users exited, especially after failures or timeouts. Never use host GC.
 
+## Local system recipes (non-root x86_64 Linux)
+
+Before launching, check the direct root lock as above. Use warm tools, a
+stable trusted checkout and PATH, no credentials or extra descriptors, and
+private absolute `TMPDIR` as for preparation. Allow 6 GiB free and 700,000
+inodes. The isolation and network requirements above still apply. Choose one:
+
+```sh
+./tools/run just evaluation         # four offline evaluations after preparation
+./tools/run just linux-integration  # synthetic hosts build and files-only lookups
+./tools/run just check              # static, then both system gates in order
+```
+
+Each invocation checks the isolated schema before downloading the 16 public
+pins once. `check` evaluates in copies before integration consumes the original.
+Require exit 0, empty stderr and the complete reports above. Allow ten minutes
+for preparation, thirty for evaluation and fifteen for integration. Success
+removes private scratch, including build outputs. On failure check `systems.*`;
+never reuse it. Confirm all users and mounts are gone before discarding it.
+Do not retry rate-limited downloads. For offline dispatch and failure tests,
+run `./tools/run python3 -I -B tools/test_systems.py`. These use temporary CLI
+stand-ins and real rootless Bubblewrap with the pinned coreutils closure.
+
 ## Tool versions
 
 To inspect the selected package versions, including statix (no `--version`):
