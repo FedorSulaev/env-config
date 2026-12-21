@@ -2,7 +2,7 @@
 import os
 import re
 
-from m1_common import capture, emit, regular, require, tracked
+from m1_common import Failure, capture, emit, regular, require, run_process, tracked
 
 
 COMMANDS = {
@@ -66,8 +66,44 @@ def check_shell():
     return 'shell-check'
 
 
+def check_workflow():
+    path = '.github/workflows/check.yml'
+    paths = tracked()
+    require(paths.count(path) == 1, 'expected one tracked workflow: ' + path)
+    regular(path)
+    require(os.lstat(path).st_nlink == 1, 'multiple links: ' + path)
+    # actionlint also looks for project configuration. Never follow links
+    # or let an untracked local file silently change the rules.
+    entries = os.listdir('.github')
+    for name in ('actionlint.yaml', 'actionlint.yml'):
+        config = '.github/' + name
+        try:
+            info = os.lstat(config)
+        except FileNotFoundError:
+            require(name not in entries and config not in paths, 'missing config: ' + config)
+            continue
+        regular(config)
+        require(info.st_nlink == 1, 'multiple links: ' + config)
+        require(paths.count(config) == 1, 'expected tracked config: ' + config)
+
+    # The pinned actionlint is a shell wrapper. Require the complete binary
+    # report, including both zero counts and no disabled rules or diagnostics.
+    result = run_process('actionlint', '-verbose', path)
+    file = re.escape(os.fsencode(path))
+    report = (rb'verbose: Linting ' + file + rb'\n'
+              rb'verbose: Using project at ' + re.escape(os.getcwdb()) + rb'\n'
+              rb'verbose: Found 0 parse errors in [0-9]+ ms for ' + file + rb'\n'
+              rb'verbose: Found total 0 errors in [0-9]+ ms for ' + file + rb'\n')
+    if result.returncode or result.stdout or not re.fullmatch(report, result.stderr):
+        emit(result.stdout + result.stderr, 2)
+        raise Failure(f'failed or incomplete actionlint check (exit {result.returncode})')
+    return 'workflow'
+
+
 def check(mode):
     os.environ.update(LC_ALL='C', GIT_NO_LAZY_FETCH='1')
+    if mode == 'workflow':
+        return check_workflow()
     if mode == 'shell-check':
         return check_shell()
     require(mode in COMMANDS, f'unknown check: {mode}')

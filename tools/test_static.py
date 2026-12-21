@@ -9,6 +9,8 @@ import unittest
 
 ROOT = Path(__file__).absolute().parents[1]
 NIX = ('parse', 'fmt-check', 'lint')
+WORKFLOW = '.github/workflows/check.yml'
+VALID = 'on: pull_request\njobs:\n  test:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true-command\n'
 
 
 class StaticChecks(unittest.TestCase):
@@ -137,7 +139,74 @@ class StaticChecks(unittest.TestCase):
                 self.track('.hook', f'#!{command}\ntrue\n')
                 self.check('shell-check', error="shebang: '.hook'")
 
+    def workflow(self):
+        self.track('example.nix', '{ }\n')
+        self.track('example.sh', 'true\n')
+        return self.track(WORKFLOW, VALID)
+
+    def rejected(self, error):
+        result = self.just('static')
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertIn(error, result.stderr, result)
+        self.assertTrue(result.stdout.endswith('shell-check: 1 files checked\n'), result)
+
+    def test_workflow(self):
+        path = self.workflow()
+        for contents, error in [('on: [', 'syntax-check'),
+                                (VALID.replace('runs-on', 'runz-on'), 'runz-on')]:
+            path.write_text(contents)
+            self.rejected(error)
+        path.unlink()
+        self.rejected('check.yml')
+        path.symlink_to(self.repo / 'example.sh')
+        self.rejected('expected a regular file')
+        path.unlink()
+        path.write_text(VALID)
+        link = self.repo / 'duplicate'
+        link.hardlink_to(path)
+        self.rejected('multiple links')
+        link.unlink()
+        self.git('rm', '--cached', WORKFLOW)
+        self.rejected('expected one tracked workflow')
+        self.git('add', WORKFLOW)
+        path.parent.rename(self.repo / 'saved')
+        path.parent.symlink_to(self.repo / 'saved')
+        self.rejected('expected a directory')
+
+    def test_workflow_config(self):
+        self.workflow()
+        config = self.repo / '.github/actionlint.yaml'
+        config.write_text('self-hosted-runner: {labels: []}\n')
+        self.rejected('expected tracked config')
+        config.unlink()
+        config.symlink_to('absent')
+        self.rejected('expected a regular file')
+
+    def test_actionlint_completion(self):
+        self.workflow()
+        wrapper = self.repo / 'actionlint'
+        self.env['PATH'] = str(self.repo) + os.pathsep + self.env['PATH']
+        for body in ('exit 0', 'exit 73', 'echo verbose: Linting >&2',
+                     'echo verbose: Found total 0 errors in 1 ms for other.yml >&2',
+                     '"$REAL" "$@"; exit 73', '"$REAL" "$@"; echo extra',
+                     'echo verbose: Found total 0 errors in 1 ms for "$2" >&2'):
+            with self.subTest(body=body):
+                self.env['REAL'] = shutil.which('actionlint')
+                wrapper.write_text('#!/bin/sh\n' + body + '\n')
+                wrapper.chmod(0o700)
+                self.rejected('actionlint')
+
+    def test_workflow_acknowledgement(self):
+        self.workflow()
+        with (self.repo / 'tools/m1_static.py').open('a') as runner:
+            runner.write('\ndef check_workflow():\n    print("workflow")\n    raise SystemExit(0)\n')
+        result = self.just('static')
+        self.assertTrue(result.stdout.endswith('workflow\n'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('recipe `static` failed', result.stderr)
+
     def test_static(self):
+        self.track(WORKFLOW, VALID)
         self.track('example.nix', '{ }\n')
         self.track('example.sh', ': > ran\n')
         gates = (*NIX, 'shell-check')

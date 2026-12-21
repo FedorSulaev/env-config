@@ -1,0 +1,59 @@
+name: PR checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: env-config / ${{ matrix.gate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        gate: [static, evaluation, linux-integration]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the v36 Nix archive before installation
+        shell: bash
+        run: |
+          umask 077
+          mkdir "$RUNNER_TEMP/nix-bootstrap"
+          cd "$RUNNER_TEMP/nix-bootstrap"
+          archive=nix-2.35.6-x86_64-linux.tar.zstd
+          curl -qfsSL -o "$archive" --proto '=https' --proto-redir '=https' \
+            "https://github.com/nixbuild/nix-quick-install-action/releases/download/v36/$archive"
+          printf '%s  %s\n' f18b95b9973d994bc0f776bbf23c03bafaeb25eb091bf856208d886de20f5671 "$archive" | sha256sum --strict -c -
+          df -Pk "$RUNNER_TEMP"
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+        with:
+          nix_version: '2.35.6'
+          nix_archives_url: file://${{ runner.temp }}/nix-bootstrap
+          github_access_token: ''
+          enable_kvm: false
+      - name: Run local gate
+        env:
+          GATE: ${{ matrix.gate }}
+        shell: bash
+        run: |
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/check.XXXXXXXX")
+          mkdir "$work/home"
+          [[ -f flake.lock && ! -L flake.lock ]]
+          [[ ! -L tools && -f tools/sources.py && ! -L tools/sources.py ]]
+          digest=$(sha256sum flake.lock)
+          grep -Fx "LOCK = '${digest%% *}'" tools/sources.py >/dev/null
+          sample() {
+            df -Pk "$work" | awk 'NR == 2 { print "free KiB:", $4 }'
+            awk '/^MemAvailable:/ { print }' /proc/meminfo
+          }
+          sample
+          env -i HOME="$work/home" TMPDIR="$work" PATH="$PATH" ./tools/run just "$GATE" &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null; do sleep 5; sample; done
+          wait "$pid"
