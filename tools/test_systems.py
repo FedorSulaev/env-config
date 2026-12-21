@@ -12,6 +12,7 @@ sys.path.insert(0, 'tools')
 import evaluations
 import linux_hosts
 from m1_common import Failure, capture, run_process
+from test_static import VALID, WORKFLOW
 from test_synthetic import tool
 
 
@@ -89,6 +90,8 @@ class Systems(unittest.TestCase):
             (self.repo / path).write_text(text)
         (self.repo / 'test.nix').write_text('{ }\n')
         (self.repo / 'test.sh').write_text('true\n')
+        (self.repo / WORKFLOW).parent.mkdir(parents=True)
+        (self.repo / WORKFLOW).write_text(VALID)
         for cmd in (['init', '-q', '--template='], ['add', '.']):
             subprocess.run(['git', *cmd], cwd=self.repo, env=self.env, check=True, timeout=5)
 
@@ -130,6 +133,13 @@ class Systems(unittest.TestCase):
             seen.add(roots[0])
             self.assertFalse(Path(roots[0]).exists())
             log.unlink()
+
+    def test_check_stops_before_preparation_on_invalid_workflow(self):
+        (self.repo / WORKFLOW).write_text('on: [')
+        result = self.just('check')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'check.yml', result.stderr)
+        self.assertFalse((self.repo / 'log').exists())
 
     def test_namespace_exit(self):
         path = self.repo / 'tools/linux_hosts.py'

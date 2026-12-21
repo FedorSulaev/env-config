@@ -30,9 +30,9 @@ tools; there is no second lock to maintain.
 
 ## Static checks
 
-Use `./tools/run just static` to run the four checks below in order, stopping
-at the first failure. The regression tests are separate. To run one check,
-name its recipe instead, e.g. `./tools/run just shell-check`:
+Use `./tools/run just static` to run the four recipes below in order, then
+lint the PR workflow, stopping at the first failure. To run a single recipe,
+name it instead, e.g. `./tools/run just shell-check`:
 
 | Recipe | Scope |
 | --- | --- |
@@ -46,6 +46,11 @@ files and deletions first. Use a stable checkout, trusted tools and PATH, no
 recipe overrides or inherited credentials. Each check requires both a zero
 exit and the requested name on a fresh pipe from the pinned Python process.
 Ordinary output alone does not count as completion.
+
+The final step requires a single tracked `.github/workflows/check.yml` and
+direct files, including any `.github/actionlint.y{a,}ml` configuration. The
+pinned actionlint wrapper must exit zero with its complete verbose zero-error
+report. Success is silent. Review the report format when changing the tool pin.
 
 Every tracked Nix file must pass, including unchanged files. No Git history
 is needed. Missing files, symlinks in their paths, an empty Nix file list,
@@ -74,10 +79,33 @@ select a shell. Shell fragments embedded in Nix are not separate files.
 Run `./tools/run python3 -I -B tools/test_static.py -v` on Linux with Git,
 Bash and sh on PATH. The tests copy the justfile and Python runner into
 temporary Git repositories with no commits. They exercise the recipes on
-synthetic inputs, including expected failures. Only the completion test
-overrides the fixture's `m1` command with `true` or `echo` to simulate a
-successful exit without acknowledgement. No host configuration or bootstrap
-script is needed.
+synthetic inputs, including malformed workflows, failing or incomplete tool
+wrappers and successful exits without acknowledgement. No host configuration
+or bootstrap script is needed. Regression tests run separately from `static`.
+
+## Pull request checks
+
+The [workflow](../.github/workflows/check.yml) runs `./tools/run just <recipe>`
+on the PR merge ref, with separate standard Ubuntu 24.04 jobs (25 minutes each):
+
+| Check | Recipe | Evidence |
+| --- | --- | --- |
+| `env-config / static` | `static` | Nix, shell and workflow checks above |
+| `env-config / evaluation` | `evaluation` | Four synthetic derivations, not builds |
+| `env-config / linux-integration` | `linux-integration` | Sandboxed synthetic hosts build and files-only lookups, not DNS |
+
+Checkout has read-only contents access and does not persist credentials. Before
+any repository command runs, verify the pinned v36 archive against the in-tree
+SHA-256 and give the installer only its local file URL. Review both pins together.
+Only the installer may create `/nix` with hosted runner privileges. No KVM or
+token forwarding. The recipes use a clean environment, not a security sandbox
+for untrusted code. Never use a production runner.
+
+Each system job prepares its own store. Cold downloads, namespace restrictions,
+tracing, Landlock or sandbox requirements can fail a job; never weaken isolation
+or skip a check. Compare job durations and five-second free disk and available
+memory samples in the logs. Samples can miss peaks. For local prerequisites,
+controls and the combined `check` recipe, see below.
 
 ## Offline public source manifest
 
