@@ -20,6 +20,10 @@ SOPS = TEST / 'input/sops/test-node.enc.yaml'
 ISO = Path('hosts/iso/users/isouser.nix')
 FILES = (INPUT, TEST / 'with-input.nix', SOUL, SOPS, ISO)
 MARKER = b'"synthetic-v1"\n'
+SCHEMA_ERRORS = {(stage + '\n').encode(): stage for stage in (
+    'namespace denied', 'namespace setup', 'ptrace', 'strace', 'Landlock', 'setpriv',
+    'network trace', 'schema evaluation', 'schema stderr', 'schema marker', 'schema rejection',
+)}
 PROBE = '''
   assert builtins.getEnv "SYNTHETIC_CANARY" == "";
   (import <test/with-input.nix>) { public = true; }
@@ -69,15 +73,37 @@ def evaluate(root, expression):
             '--option', 'substituters', '', '--option', 'experimental-features', '',
             '-I', f'test={root / TEST}', '-I', f'iso={root / ISO}', '--expr', expression,
             env=dict(HOME=str(home), NIX_CONF_DIR=str(home), TMPDIR=str(home)))
-        regular(trace)
-        info = trace.lstat()
-        require(info.st_nlink == 1 and not info.st_size and trace.read_bytes() == b'', 'network trace failed')
+        # A failed launcher may not have created a trace. Report only fixed
+        # stages; never return a result (even a negative control) without proof.
+        if result.returncode:
+            err = result.stderr
+            if err == b'unshare: unshare failed: Operation not permitted\n':
+                raise Failure('namespace denied')
+            if err.startswith(b'unshare:'):
+                raise Failure('namespace setup')
+            if err.startswith((b'strace:', os.fsencode(tool('strace')) + b':')):
+                message = err.partition(b': ')[2]
+                raise Failure('ptrace' if message.startswith((b'ptrace', b'test_ptrace', b'PTRACE_')) else 'strace')
+            if err.startswith(b'setpriv:'):
+                message = err.partition(b': ')[2]
+                landlock = (b'landlock_', b'adding landlock rule', b'could not open file for landlock',
+                            b'disallow granting new privileges for landlock', b'invalid landlock rule',
+                            b'could not parse landlock fs access')
+                raise Failure('Landlock' if message.startswith(landlock) else 'setpriv')
+        try:
+            regular(trace)
+            info = trace.lstat()
+            require(info.st_nlink == 1 and not info.st_size and trace.read_bytes() == b'', 'network trace')
+        except (Failure, OSError):
+            raise Failure('network trace') from None
     return result
 
 
 def positive(root):
     r = evaluate(root, PROBE)
-    require((r.returncode, r.stdout, r.stderr) == (0, MARKER, b''), 'unverified fixture')
+    require(r.returncode == 0, 'schema evaluation')
+    require(not r.stderr, 'schema stderr')
+    require(r.stdout == MARKER, 'schema marker')
     return r.stdout
 
 
@@ -85,7 +111,7 @@ def rejection(root, expression=REJECT):
     # No generic nonzero exit, incidental diagnostic or callback error counts.
     r = evaluate(root, expression)
     require(r.returncode == 1 and not r.stdout and r.stderr.startswith(b'@nix ')
-            and r.stderr.endswith(b'\n') and r.stderr.count(b'\n') == 1, 'expected one Nix error')
+            and r.stderr.endswith(b'\n') and r.stderr.count(b'\n') == 1, 'schema rejection')
 
     def unique(pairs):
         require(len(dict(pairs)) == len(pairs), 'duplicate diagnostic field')
@@ -112,7 +138,7 @@ def suite():
             require((root / path).read_bytes() == path.read_bytes(), 'incomplete fixture copy')
         require(positive(root) == MARKER, 'incomplete standalone check')
         duplicate = REJECT.replace('{}', '{ env-secrets = throw "forced preexisting input"; }')
-        require(rejection(root, duplicate) == 'unexpected env-secrets input', 'expected duplicate rejection')
+        require(rejection(root, duplicate) == 'unexpected env-secrets input', 'schema rejection')
         canary = root / TEST / 'canary'
         canary.write_bytes(b'synthetic-v1')
         for path, old, new, expected in (
@@ -135,7 +161,7 @@ def suite():
             target = root / path
             target.write_bytes(changed)
             require(target.read_bytes() == changed, 'mutation failed')
-            require(rejection(root) == expected, f'expected {expected} for {old!r}')
+            require(rejection(root) == expected, 'schema rejection')
             target.write_bytes(original)
             require(target.read_bytes() == original, 'restore failed')
         source = root / INPUT
@@ -163,5 +189,10 @@ if __name__ == '__main__':
     os.umask(0o077)
     require(len(sys.argv) == 1 and sys.flags.isolated and sys.executable.startswith('/nix/store/'),
             'use ./tools/run python3 -I -B tools/test_synthetic.py')
-    require(suite() == MARKER, 'incomplete schema test')
+    try:
+        require(suite() == MARKER, 'incomplete schema test')
+    except Failure as error:
+        sys.exit(SCHEMA_ERRORS.get((str(error) + '\n').encode(), 'unknown'))
+    except (OSError, ValueError):
+        sys.exit('unknown')
     emit(MARKER)

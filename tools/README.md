@@ -283,7 +283,11 @@ inodes. The isolation and network requirements above still apply. Choose one:
 ```
 
 Each invocation checks the isolated schema before downloading the 16 public
-pins once. `check` evaluates in copies before integration consumes the original.
+pins once. `test_synthetic failed` reports only a fixed stage or `unknown`,
+not child output. `namespace denied` means `unshare -Ucn` reported EPERM;
+it does not identify which namespace or policy caused it. `network trace`
+means missing, invalid or nonempty evidence, not proof of network access.
+`check` evaluates in copies before integration consumes the original.
 Require exit 0, empty stderr and the complete reports above. Allow ten minutes
 for preparation, thirty for evaluation and fifteen for integration. Success
 removes private scratch, including build outputs. On failure check `systems.*`;
