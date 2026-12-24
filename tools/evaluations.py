@@ -11,7 +11,7 @@ import tempfile
 sys.path.insert(0, 'tools')
 import devdsk
 from m1_common import Failure, emit, require, run_process
-from test_synthetic import MARKER, tool
+from test_synthetic import MARKER, SCHEMA_ERRORS, tool
 
 
 TARGETS = ('DevDsk', 'stonebark', 'iso', 'breezora')
@@ -22,6 +22,11 @@ def child(script, *args, root, timeout=600):
                          env=dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root)), timeout=timeout)
     if script == 'prepare' and result.stderr == b'archive HTTP 429\n':
         raise Failure('archive HTTP 429')
+    if script == 'test_synthetic' and (result.returncode or result.stderr):
+        reason = 'unknown' if result.returncode else 'unexpected stderr'
+        if result.returncode == 1 and not result.stdout:
+            reason = SCHEMA_ERRORS.get(result.stderr, 'unknown')
+        raise Failure(f'test_synthetic failed: {reason}')
     require(result.returncode == 0 and not result.stderr, f'{script} failed')
     return result.stdout
 

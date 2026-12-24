@@ -13,7 +13,7 @@ import evaluations
 import linux_hosts
 from m1_common import Failure, capture, run_process
 from test_static import VALID, WORKFLOW
-from test_synthetic import tool
+from test_synthetic import FILES, tool
 
 
 # Each child proves dispatch on the same fresh store, without network or Nix builds.
@@ -140,6 +140,59 @@ class Systems(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b'check.yml', result.stderr)
         self.assertFalse((self.repo / 'log').exists())
+
+    def test_schema_status(self):
+        path = self.repo / 'tools/test_synthetic.py'
+        text = path.read_text()
+        for status, err, reason in [(0, 'CANARY', 'unexpected stderr'), (7, 'CANARY', 'unknown'),
+                                    (1, 'namespace denied\nCANARY', 'unknown'), (1, 'namespace denied', 'namespace denied')]:
+            fault = f'print({err!r}, file=sys.stderr); sys.exit({status})'
+            path.write_text(text.replace('sys.exit(0)' if not status else 'assert not store.exists()', fault, 1))
+            result = self.just('evaluation')
+            self.assertEqual((result.returncode, result.stdout), (1, b''))
+            self.assertNotIn(b'CANARY', result.stderr)
+            self.assertIn(f'M1 failed: test_synthetic failed: {reason}\n'.encode(), result.stderr)
+            log = self.repo / 'log'
+            self.assertEqual([line.split()[0] for line in log.read_text().splitlines()], ['test_synthetic'])
+            log.unlink()
+
+    def test_schema_stages(self):
+        # Exercise the real schema CLI, replacing only the isolated subprocess.
+        for file in FILES:
+            (self.repo / file.parent).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, self.repo / file)
+        path = self.repo / 'tools/test_synthetic.py'
+        text = path.read_text().removeprefix(STAGE)
+        for status, err, trace, reason in [
+            (1, b'unshare: unshare failed: Operation not permitted\n', None, 'namespace denied'),
+            (1, b'unshare: CANARY', None, 'namespace setup'),
+            (1, os.fsencode(tool('strace')) + b': ptrace: CANARY', None, 'ptrace'),
+            (1, b'strace: Cannot open /ptrace/CANARY', b'', 'strace'),
+            (127, b'setpriv: landlock_create_ruleset failed: CANARY', b'', 'Landlock'),
+            (1, b'setpriv: failed to execute /landlock/CANARY', b'', 'setpriv'),
+            (0, b'', None, 'network trace'), (0, b'', b'CANARY', 'network trace'),
+            (1, b'@nix CANARY', b'', 'schema evaluation'),
+            (0, b'CANARY', b'', 'schema stderr'), (0, b'', b'', 'schema marker'),
+            (1, b'CANARY', b'', 'schema rejection'),
+        ]:
+            with self.subTest(reason=reason):
+                stub = f'''
+    def run_process(*cmd, **kwargs):
+        import subprocess
+        data = {trace!r}
+        if data is not None:
+            cmd[cmd.index('-o') + 1].write_bytes(data)
+        if {reason == 'schema rejection'} and cmd[-1] == PROBE:
+            return subprocess.CompletedProcess(cmd, 0, MARKER, b'')
+        out = b'CANARY' if {reason == 'schema marker'} else MARKER
+        return subprocess.CompletedProcess(cmd, {status}, out, {err!r})
+'''
+                path.write_text(text.replace('    os.umask(0o077)', '    os.umask(0o077)' + stub))
+                result = self.just('linux-integration')
+                self.assertEqual((result.returncode, result.stdout), (1, b''))
+                self.assertNotIn(b'CANARY', result.stderr)
+                self.assertIn(f'M1 failed: test_synthetic failed: {reason}\n'.encode(), result.stderr)
+                self.assertFalse((self.repo / 'log').exists())  # no preparation
 
     def test_namespace_exit(self):
         path = self.repo / 'tools/linux_hosts.py'
