@@ -391,7 +391,7 @@ class DevDsk(unittest.TestCase):
                       and p.endswith(('.nix', '.lua')) and not p.endswith('/tmux-dev-dsk.nix')}
             self.assertEqual({str(p.relative_to(src)) for p in src.rglob('*') if p.is_file()}, {
                 'flake.nix', 'modules/flake-compat.nix', 'modules/shared/lib.nix',
-                'tests/synthetic/devdsk.nix', 'tests/synthetic/public.json', *map(str, d.FILES),
+                'tests/synthetic/evaluate.nix', 'tests/synthetic/public.json', *map(str, d.FILES),
                 *shared, *required,
             })
             self.assertNotIn(b'inputs =', (src / 'flake.nix').read_bytes())
@@ -410,7 +410,7 @@ class DevDsk(unittest.TestCase):
                 d.snapshot(src, b'{}', 'iso')
             self.assertEqual({str(p.relative_to(src)) for p in src.rglob('*') if p.is_file()}, {
                 'flake.nix', 'modules/flake-compat.nix', 'modules/shared/lib.nix',
-                'tests/synthetic/devdsk.nix', 'tests/synthetic/public.json', *map(str, d.FILES),
+                'tests/synthetic/evaluate.nix', 'tests/synthetic/public.json', *map(str, d.FILES),
                 'common/core/core.nix', 'common/utility/host-spec.nix', 'hosts/iso/iso.nix',
                 'common/users/user-primary.nix', str(key),
             })
