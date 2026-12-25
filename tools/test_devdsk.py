@@ -321,6 +321,7 @@ class DevDsk(unittest.TestCase):
                 'hosts/stonebark/stonebark.nix', 'hosts/stonebark/stonebark-home.nix',
                 'hosts/stonebark/hermes.nix', 'hosts/stonebark/hardware-configuration.nix',
                 'hosts/stonebark/libvirt/pools.nix',
+                'tests/synthetic/stonebark-services.nix',
             })
             self.assertNotIn(b'inputs =', (stone / 'flake.nix').read_bytes())
             self.assertFalse(list(stone.rglob('*.lock')) + list(stone.rglob('*.pub')))
@@ -334,6 +335,45 @@ class DevDsk(unittest.TestCase):
                     with patch.object(d, 'tracked', return_value=sorted(set(d.tracked()) - {str(name)})), \
                             self.assertRaises(d.Failure):
                         d.snapshot(Path(tmp) / 'missing', b'{}', target)
+
+    def test_stonebark_services(self):
+        # Select only public declarations. Leave private module arguments unavailable.
+        expression = '''
+          let
+            check = import <src/tests/synthetic/stonebark-services.nix>;
+            v = (import <src/hosts/stonebark/stonebark.nix> {
+              config = {}; inputs = {}; lib = {}; pkgs = {};
+            }).virtualisation;
+            inherit (v.oci-containers) containers;
+            inherit (containers) nextcloud;
+            change = name: attrs: check (v // {
+              oci-containers = v.oci-containers // {
+                containers = containers // { ${name} = containers.${name} // attrs; };
+              };
+            });
+            app = change "nextcloud";
+          in
+          assert check v;
+          assert !(change "nextcloud-db" { ports = [ "5432:5432" ]; });
+          assert !(change "nextcloud-redis" { ports = [ "6379:6379" ]; });
+          assert !(app { dependsOn = [ "nextcloud-db" ]; });
+          assert !(app { dependsOn = [ "nextcloud-redis" ]; });
+          assert !(app { environment = nextcloud.environment // { POSTGRES_HOST = "wrong"; }; });
+          assert !(app { environment = nextcloud.environment // { REDIS_HOST = "wrong"; }; });
+          assert !(app { environment = nextcloud.environment // { POSTGRES_DB = "wrong"; }; });
+          assert !(check (v // { podman.defaultNetwork.settings.dns_enabled = false; }));
+          true
+        '''
+        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
+            src, store, home = (Path(tmp) / name for name in ('source', 'store', 'home'))
+            d.snapshot(src, b'{}', 'stonebark')
+            store.mkdir()
+            home.mkdir()
+            result = d.isolated(store, home, d.tool('nix-instantiate'), '--store', 'dummy://',
+                                '--eval', '--strict', '--json', '--restrict-eval', '--option', 'allowed-uris', '',
+                                '--option', 'allow-import-from-derivation', 'false', '--option', 'substituters', '',
+                                '-I', f'src={src}', '--expr', expression, source=src)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'true\n', b''))
 
     def test_breezora_snapshot(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:

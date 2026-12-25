@@ -213,6 +213,7 @@ TARGET_FILES = {
         'hosts/stonebark/stonebark.nix', 'hosts/stonebark/stonebark-home.nix',
         'hosts/stonebark/hermes.nix', 'hosts/stonebark/hardware-configuration.nix',
         'hosts/stonebark/libvirt/pools.nix',
+        'tests/synthetic/stonebark-services.nix',
     },
 }
 TARGET_FILES['stonebark-hosts'] = TARGET_FILES['stonebark']
