@@ -3,14 +3,86 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).absolute().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
 NIX = ('parse', 'fmt-check', 'lint')
 WORKFLOW = '.github/workflows/check.yml'
 VALID = 'on: pull_request\njobs:\n  test:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true-command\n'
+
+
+class HostedRuntime(unittest.TestCase):
+    def test_compare_before_exec(self):
+        import ci_runtime as ci
+        root = Path(shutil.which('nix')).parents[1]
+        good = os.fsencode(root) + b'\n'
+        result = subprocess.CompletedProcess([], 0, good, b'')
+        for gate in ('evaluation', 'linux-integration'):
+            with mock.patch.object(ci, 'check_store'), mock.patch.object(ci, 'run_process', return_value=result) as run, \
+                    mock.patch.object(os, 'execv') as launch:
+                ci.main([gate, 'github-hosted', 'true'])
+                self.assertEqual([call.args[-3:] for call in run.call_args_list], [
+                    ('local', '-qR', root), ('local?read-only=true', '-qR', root)])
+                for call in run.call_args_list:
+                    self.assertEqual(set(call.kwargs['env']), {'HOME', 'NIX_CONF_DIR', 'TMPDIR'})
+                launch.assert_called_once_with(shutil.which('just'), ['just', gate])
+
+    def test_refuse_bad_closure(self):
+        import ci_runtime as ci
+        good = os.fsencode(Path(shutil.which('nix')).parents[1]) + b'\n'
+        other = b'/nix/store/' + b'0' * 32 + b'-other\n'
+        valid = subprocess.CompletedProcess([], 0, good, b'')
+        for code, output, error in ((1, good, b''), (0, good, b'warning'), (0, b'', b''),
+                                    (0, other, b''), (0, good + b'/etc\n', b''), (0, good[:-1], b''),
+                                    (0, good * 2, b''), (0, good + other, b'')):
+            bad = subprocess.CompletedProcess([], code, output, error)
+            pairs = [(bad, valid), (valid, bad)]
+            if output != good + other:  # Two valid but different closures must disagree.
+                pairs.append((bad, bad))
+            for pair in pairs:
+                with self.subTest(pair=pair), mock.patch.object(ci, 'check_store'), \
+                        mock.patch.object(ci, 'run_process', side_effect=pair), mock.patch.object(os, 'execv') as launch:
+                    with self.assertRaises(ci.Failure):
+                        ci.main(['evaluation', 'github-hosted', 'true'])
+                    launch.assert_not_called()
+
+    def test_refuse_unexpected_context(self):
+        import ci_runtime as ci
+        with mock.patch.object(ci, 'run_process') as run, mock.patch.object(os, 'execv') as launch:
+            for args in ([], ['static', 'github-hosted', 'true'], ['evaluation', 'self-hosted', 'true'],
+                         ['evaluation', 'github-hosted', 'false'], ['check', 'github-hosted', 'true']):
+                with self.assertRaises(ci.Failure):
+                    ci.main(args)
+            with mock.patch.object(os, 'getuid', return_value=0), self.assertRaises(ci.Failure):
+                ci.main(['evaluation', 'github-hosted', 'true'])
+            run.assert_not_called()
+            launch.assert_not_called()
+
+    def test_refuse_shared_store(self):
+        import ci_runtime as ci
+        owned = mock.Mock(st_uid=os.getuid(), st_nlink=1)
+        foreign = mock.Mock(st_uid=0, st_nlink=1)
+        for owner, daemon in ((owned, True), (foreign, False)):
+            with mock.patch.object(ci, 'regular'), mock.patch.object(Path, 'is_dir', return_value=True), \
+                    mock.patch.object(Path, 'is_symlink', return_value=False), mock.patch.object(Path, 'stat', return_value=owner), \
+                    mock.patch.object(os, 'access', return_value=True), mock.patch.object(os.path, 'lexists', return_value=daemon), \
+                    mock.patch.object(ci, 'run_process') as run, self.assertRaises(ci.Failure):
+                ci.main(['evaluation', 'github-hosted', 'true'])
+            run.assert_not_called()
+
+    def test_workflow_routes_only_system_jobs_through_preparation(self):
+        workflow = (ROOT / WORKFLOW).read_text()
+        self.assertLess(workflow.index('[[ ! -e /nix/var/nix/db && ! -L /nix/var/nix/db ]]'),
+                        workflow.index('uses: nixbuild/'))
+        body = workflow.split('          sample\n')[-1]
+        self.assertIn('args=(just static)', body)
+        self.assertIn('args=(python3 -I -B tools/ci_runtime.py "$GATE" "$RUNNER_ENVIRONMENT" "$GITHUB_ACTIONS")', body)
+        self.assertIn('env -i HOME="$work/home" TMPDIR="$work" PATH="$PATH" ./tools/run "${args[@]}" &', body)
 
 
 class StaticChecks(unittest.TestCase):

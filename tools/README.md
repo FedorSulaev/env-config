@@ -85,8 +85,9 @@ or bootstrap script is needed. Regression tests run separately from `static`.
 
 ## Pull request checks
 
-The [workflow](../.github/workflows/check.yml) runs `./tools/run just <recipe>`
-on the PR merge ref in separate standard GitHub-hosted x64 jobs (25 minutes each).
+The [workflow](../.github/workflows/check.yml) uses `./tools/run` to run the same
+`just` recipes on the PR merge ref in separate standard GitHub-hosted x64 jobs
+(25 minutes each).
 `static` runs on `ubuntu-24.04`. Both `evaluation` and `linux-integration` use
 `ubuntu-22.04` temporarily to test compatibility after UID mapping failed on
 24.04. Decide on a replacement by **1 March 2027**, before the March brownouts.
@@ -104,6 +105,16 @@ SHA-256 and give the installer only its local file URL. Review both pins togethe
 Only the installer may create `/nix` with hosted runner privileges. No KVM or
 token forwarding. The recipes use a clean environment, not a security sandbox
 for untrusted code. Never use a production runner.
+
+Only on these disposable VMs, require a fresh store before installation. After
+`nix shell` provisions the tools, the two system jobs use [ci_runtime.py](ci_runtime.py)
+to query the pinned Nix closure through the ordinary local store, then compare it
+with the immutable query before executing `just`. The ordinary query may update
+store metadata. Its exit can make new registrations in the SQLite write-ahead
+log visible to immutable readers, but does not guarantee that. Both queries must
+succeed and agree. Their output never replaces the evaluator's read-only lookup.
+Runner labels are accident guards, not authentication. Never use this helper
+on shared or developer stores. Local recipes and the static job need no helper.
 
 Each system job prepares its own store. Cold downloads, namespace restrictions,
 tracing, Landlock or sandbox requirements can fail a job; never weaken isolation

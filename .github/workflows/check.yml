@@ -29,6 +29,9 @@ jobs:
         shell: bash
         run: |
           umask 077
+          # Only prepare a fresh, job-owned store on disposable hosted runners.
+          [[ $RUNNER_ENVIRONMENT == github-hosted && $GITHUB_ACTIONS == true ]]
+          [[ ! -e /nix/var/nix/db && ! -L /nix/var/nix/db ]]
           mkdir "$RUNNER_TEMP/nix-bootstrap"
           cd "$RUNNER_TEMP/nix-bootstrap"
           archive=nix-2.35.6-x86_64-linux.tar.zstd
@@ -59,7 +62,13 @@ jobs:
             awk '/^MemAvailable:/ { print }' /proc/meminfo
           }
           sample
-          env -i HOME="$work/home" TMPDIR="$work" PATH="$PATH" ./tools/run just "$GATE" &
+          case "$GATE" in
+            static) args=(just static) ;;
+            evaluation|linux-integration)
+              args=(python3 -I -B tools/ci_runtime.py "$GATE" "$RUNNER_ENVIRONMENT" "$GITHUB_ACTIONS") ;;
+            *) exit 1 ;;
+          esac
+          env -i HOME="$work/home" TMPDIR="$work" PATH="$PATH" ./tools/run "${args[@]}" &
           pid=$!
           while kill -0 "$pid" 2>/dev/null; do sleep 5; sample; done
           wait "$pid"
