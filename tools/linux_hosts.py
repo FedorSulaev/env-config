@@ -1,4 +1,5 @@
 """Build and query only the freshly evaluated synthetic Stonebark hosts file."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -10,8 +11,8 @@ import tempfile
 sys.path.insert(0, 'tools')
 import devdsk
 from diagnostics import abort, step
-from m1_common import (Failure, ProcessCloseFailure, capture, emit, preserve, regular, require, run_process,
-                       status, validating_output)
+from m1_common import (Failure, capture, emit, preserve, regular, require, run_process,
+                       status, validating_output, validating_result)
 from test_synthetic import tool
 
 
@@ -62,22 +63,24 @@ def answer(result, name):
     require(re.fullmatch(rb'192\.0\.2\.10' + suffix, result.stdout), f'unexpected answer for {name.decode()}')
 
 
+@contextmanager
+def sandbox(bindings, data, *command):
+    with preserve(os.fdopen(os.memfd_create('hosts'), 'wb', buffering=0)) as stream:
+        require(stream.write(data) == len(data) and stream.seek(0) == 0, 'short hosts write')
+        fd = stream.fileno()
+        # The command runs alone. Make it namespace PID 1 so Bubblewrap waits
+        # for it directly instead of orphaning a namespace reaper.
+        with validating_result(run_process, tool('bwrap'), '--unshare-user', '--unshare-net',
+                               '--unshare-pid', '--as-pid-1', '--unshare-ipc', '--unshare-uts',
+                               '--disable-userns', '--cap-drop', 'ALL', '--new-session',
+                               '--die-with-parent', '--chdir', '/', *bindings, '--ro-bind-data',
+                               str(fd), '/etc/hosts', '--', *command, pass_fds=(fd,), env={}, timeout=5) as result:
+            yield result
+
+
 def lookups(bindings, root, hosts):
     def lookup(name, data, check):
-        with preserve(os.fdopen(os.memfd_create('hosts'), 'wb', buffering=0)) as stream:
-            require(stream.write(data) == len(data) and stream.seek(0) == 0, 'short hosts write')
-            fd = stream.fileno()
-            # getent runs alone. Make it namespace PID 1 so Bubblewrap waits
-            # for it directly instead of orphaning a namespace reaper.
-            try:
-                result = run_process(tool('bwrap'), '--unshare-user', '--unshare-net', '--unshare-pid', '--as-pid-1',
-                                     '--unshare-ipc', '--unshare-uts', '--disable-userns', '--cap-drop', 'ALL',
-                                     '--new-session', '--die-with-parent', '--chdir', '/', *bindings,
-                                     '--ro-bind-data', str(fd), '/etc/hosts', '--', root + '/bin/getent',
-                                     '-s', 'files', 'hosts', name, pass_fds=(fd,), env={}, timeout=5)
-            except ProcessCloseFailure as error:
-                check(error.result, name)
-                raise error.close_error from None  # Expected absence still requires a clean close.
+        with sandbox(bindings, data, root + '/bin/getent', '-s', 'files', 'hosts', name) as result:
             check(result, name)
 
     def absent(missing, _name):

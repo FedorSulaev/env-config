@@ -122,6 +122,40 @@ or skip a check. Compare job durations and five-second free disk and available
 memory samples in the logs. Samples can miss peaks. For local prerequisites,
 controls and the combined `check` recipe, see below.
 
+## Screen a candidate Linux runner offline
+
+Before source preparation, run this **standalone** check as the intended
+non-root x86_64 Linux user. Use a reviewed checkout, trusted PATH and warm
+pinned tools, empty private HOME, private TMPDIR as below, no credentials or
+extra descriptors. Verify the direct root lock against `LOCK` as below first.
+The launcher can fetch on a cold cache; use a pre-provisioned, disconnected
+runner for strictly offline work. From the worktree root:
+
+```sh
+env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH="$PATH" \
+  nix --extra-experimental-features nix-command shell --offline --max-jobs 0 \
+  --option builders '' --file ./tools/default.nix --command python3 -I -B tools/runner.py
+```
+
+Require exit 0, only `offline isolation passed` and empty stderr. The existing
+synthetic schema suite exercises `unshare -Ucn` (user and network namespaces,
+current UID, setgroups denial and current GID), tracing and Landlock. The
+shared evaluator then checks a constant against a dummy store with its own
+trace controls. The Linux lookup sandbox runs pinned coreutils in rootless
+Bubblewrap (user, network, PID, IPC, UTS and mount isolation), requiring an
+exact missing-path error and an exact read of the memfd-backed hosts file.
+
+Stop on failure; see the schema labels below. Never change host policy to
+pass. Check for descendants and mounts before discarding retained `runner.*`.
+Substitute `tools/test_systems.py -v` for `tools/runner.py` above for controls,
+including EPERM injected into each mapping write in a temporary schema copy.
+Review write order and the exact `ls` diagnostic when updating tools.
+
+This does not change or replace any job. Hosted validation still requires all
+three checks on the reviewed merge ref: fresh-store visibility, capacity and
+timing, public downloads, four derivations, signed dependencies, the offline
+Nix sandbox build and actual files-only lookup controls on the candidate image.
+
 ## Offline public source manifest
 
 From a stable, reviewed Linux checkout with a trusted PATH and store, private
