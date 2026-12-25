@@ -181,6 +181,34 @@ by fallback. For any lock change, review the ordered allowlist, edges, pins,
 NixVirt mirror and serialized output together before updating either SHA-256
 and the regression expectation. Do not regenerate digests on failure.
 
+## Weekly public release review (dry run)
+
+Start on clean, reviewed upstream main with the lock and Linux prerequisites
+above, Git on a trusted PATH and no credentials. Check for an open lock PR
+first. Run `./tools/run python3 -I -B tools/maintenance.py` to query only the
+public release branches of nixpkgs, Home Manager and nix-darwin over HTTPS.
+Compare `current` with `head`; equality is a no-op. Use the offline controls
+in `./tools/run python3 -I -B tools/test_maintenance.py -v` to test the planner.
+
+Review ancestry and upstream changes, including input declarations. Stop for
+divergence, new dependencies, a changed release line or a migration. Check
+followers as well as direct consumers; nixpkgs also selects the toolchain.
+For one meaningful change, substitute its name and full reviewed head in
+`./tools/run python3 -I -B tools/maintenance.py --candidate NAME FULL_REVISION`.
+This rechecks the branch and prefetches just that GitHub source into the Nix
+store. It never evaluates the root flake, updates the checkout or changes CI.
+Require exit zero and a complete JSON report; otherwise discard it.
+
+The report models replacing only the named root input's `locked` pin, holding
+all edges fixed. It cannot prove the upstream graph is still compatible. In a
+dedicated worktree, independently verify the revision, source hash, timestamp,
+edges and projected manifest before accepting the change. Check the resulting
+lock against `lock` and projected bytes against `graph`; review both constants
+and the independent test expectation together. Reject any other drift. Never
+use a blanket update or resolve private inputs. Compare old/new pinned tests,
+require independent review and all three PR checks, and document native build
+gaps. Revert the coupled change as a unit. Merge and activation stay manual.
+
 ## Prepare a disposable public store (Linux)
 
 Apply the lock check and trust requirements above **before either command**.
