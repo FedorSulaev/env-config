@@ -204,7 +204,10 @@ for `breezora`, `x86_64-linux` otherwise).
 - `DevDsk` forces `homeConfigurations.DevDsk.activationPackage` and requires
   the exact wrong-platform rejection.
 - `stonebark` forces `nixosConfigurations.stonebark.config.system.build.toplevel`
-  for `test-node` with Nginx, Hermes and Podman enabled. It requires `forceSSL`
+  for `test-node` with Nginx, Hermes and Podman enabled. It checks Podman DNS,
+  Nextcloud's PostgreSQL and Redis host names and startup dependencies, a matching
+  database name and empty backend `ports` lists. These are configuration checks,
+  not proof of network isolation or runtime readiness. It requires `forceSSL`
   on `budget.example.invalid`, then checks that expecting `false` fails for
   exactly that reason. Neither control changes the host configuration.
 - `stonebark-hosts` selects `nixosConfigurations.stonebark.config.environment.etc.hosts.source`.

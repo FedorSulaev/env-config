@@ -147,6 +147,10 @@ assert builtins.elem target [
       && stone.services.hermes-agent.enable
       && stone.virtualisation.podman.enable
       && (
+        (import ./stonebark-services.nix) stone.virtualisation
+        || throw "stonebark: inconsistent Nextcloud backend declarations"
+      )
+      && (
         tls == !negative
         || throw "stonebark: expected forceSSL=${builtins.toJSON (!negative)}, got ${builtins.toJSON tls}"
       );
