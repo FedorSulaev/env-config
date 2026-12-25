@@ -86,7 +86,11 @@ or bootstrap script is needed. Regression tests run separately from `static`.
 ## Pull request checks
 
 The [workflow](../.github/workflows/check.yml) runs `./tools/run just <recipe>`
-on the PR merge ref, with separate standard Ubuntu 24.04 jobs (25 minutes each):
+on the PR merge ref in separate standard GitHub-hosted x64 jobs (25 minutes each).
+`static` runs on `ubuntu-24.04`. Both `evaluation` and `linux-integration` use
+`ubuntu-22.04` temporarily to test compatibility after UID mapping failed on
+24.04. Decide on a replacement by **1 March 2027**, before the March brownouts.
+GitHub [retires Ubuntu 22.04 on 17 April 2027](https://github.com/actions/runner-images/issues/14254).
 
 | Check | Recipe | Evidence |
 | --- | --- | --- |

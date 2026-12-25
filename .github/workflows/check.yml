@@ -8,12 +8,18 @@ permissions:
 jobs:
   check:
     name: env-config / ${{ matrix.gate }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        gate: [static, evaluation, linux-integration]
+        include:
+          - gate: static
+            runner: ubuntu-24.04
+          - gate: evaluation
+            runner: ubuntu-22.04
+          - gate: linux-integration
+            runner: ubuntu-22.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

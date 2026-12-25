@@ -150,6 +150,28 @@ class StaticChecks(unittest.TestCase):
         self.assertIn(error, result.stderr, result)
         self.assertTrue(result.stdout.endswith('shell-check: 1 files checked\n'), result)
 
+    def test_hosted_runners(self):
+        # Pin the complete job header: an extra matrix axis multiplies the jobs.
+        workflow = (ROOT / WORKFLOW).read_text()
+        header, steps, body = workflow.partition('    steps:\n')
+        self.assertEqual(header.partition('\njobs:\n')[2], '''  check:
+    name: env-config / ${{ matrix.gate }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gate: static
+            runner: ubuntu-24.04
+          - gate: evaluation
+            runner: ubuntu-22.04
+          - gate: linux-integration
+            runner: ubuntu-22.04
+''')
+        self.assertTrue(steps)
+        self.assertIn('          GATE: ${{ matrix.gate }}\n', body)
+
     def test_workflow(self):
         path = self.workflow()
         for contents, error in [('on: [', 'syntax-check'),
