@@ -1,7 +1,6 @@
 """Exercise the recipes offline, replacing only the expensive CLI entry points."""
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -10,8 +9,7 @@ import unittest
 
 sys.path.insert(0, 'tools')
 import evaluations
-import linux_hosts
-from m1_common import Failure, capture, run_process
+from m1_common import Failure
 from test_static import VALID, WORKFLOW
 from test_synthetic import FILES, tool
 
@@ -47,34 +45,6 @@ if __name__ == '__main__':
             sys.stdout.buffer.write(Path(stage).read_bytes())
     sys.exit(0)
 '''
-
-
-def namespace_probe():
-    # Run inside the Linux child under the recipe's subreaper. Replace the
-    # resolver command with pinned coreutils, retaining the namespace setup.
-    home = os.environ['HOME']
-    paths = capture(tool('nix-store'), '--extra-experimental-features', 'read-only-local-store',
-                    '--store', 'local?read-only=true', '-qR', Path(tool('true')).parents[1],
-                    env=dict(HOME=home, NIX_CONF_DIR=home))
-    bindings = []
-    for path in paths.splitlines():
-        assert re.fullmatch(linux_hosts.devdsk.PREFIX + rb'[A-Za-z0-9+._=-]+', path)
-        bindings.extend(['--ro-bind', path, path])
-
-    def probe(*args, **kwargs):
-        prefix = args[:args.index('--') + 1]
-        missing = run_process(*prefix, tool('ls'), '/absent', **kwargs)
-        assert missing.returncode == 2 and b'/absent' in missing.stderr
-        result = run_process(*prefix, tool('true'), **kwargs)
-        assert (result.returncode, result.stdout, result.stderr) == (0, b'', b'')
-        raise StopIteration
-
-    linux_hosts.run_process = probe
-    try:
-        linux_hosts.lookups(bindings, '/unused', b'')
-    except StopIteration:
-        return
-    raise AssertionError('missing probe')
 
 
 class Systems(unittest.TestCase):
@@ -156,11 +126,14 @@ class Systems(unittest.TestCase):
             self.assertEqual([line.split()[0] for line in log.read_text().splitlines()], ['test_synthetic'])
             log.unlink()
 
-    def test_schema_stages(self):
-        # Exercise the real schema CLI, replacing only the isolated subprocess.
+    def copy_fixture(self):
         for file in FILES:
             (self.repo / file.parent).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(file, self.repo / file)
+
+    def test_schema_stages(self):
+        # Exercise the real schema CLI, replacing only the isolated subprocess.
+        self.copy_fixture()
         path = self.repo / 'tools/test_synthetic.py'
         text = path.read_text().removeprefix(STAGE)
         denied = b'unshare: unshare failed: Operation not permitted\n'
@@ -215,9 +188,77 @@ class Systems(unittest.TestCase):
                 self.assertIn(f'M1 failed: test_synthetic failed: {reason}\n'.encode(), result.stderr)
                 self.assertFalse((self.repo / 'log').exists())  # no preparation
 
+    def runner(self):
+        return subprocess.run([sys.executable, '-I', '-B', 'tools/runner.py'], cwd=self.repo,
+                              env=self.env, capture_output=True, timeout=60)
+
+    def test_runner_mapping_denied(self):
+        # Fail each util-linux 2.42.4 mapping write in the disposable schema copy.
+        self.copy_fixture()
+        schema = Path('tools/test_synthetic.py')
+        text = schema.read_text()
+        anchor = "tool('unshare'), '-Ucn'"
+        self.assertEqual(text.count(anchor), 1)
+        for n, reason in enumerate(('uid mapping', 'setgroups', 'gid mapping'), 1):
+            inject = f"tool('strace'), '-qq', '-o', '/dev/null', '-e', 'inject=write:error=EPERM:when={n}', "
+            (self.repo / schema).write_text(text.replace(anchor, inject + anchor))
+            result = self.runner()
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (1, b'', f'runner failed: test_synthetic failed: {reason}\n'.encode()))
+            self.assertFalse((self.repo / 'log').exists())
+
+    def test_runner_schema(self):
+        path = self.repo / 'tools/test_synthetic.py'
+        text = path.read_text()
+        for fault, reason in [("sys.exit('gid mapping\\nCANARY')", b'test_synthetic failed: unknown'),
+                              ('sys.exit(0)', b'schema')]:
+            path.write_text(text.replace('assert not store.exists()', fault))
+            result = self.runner()
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (1, b'', b'runner failed: ' + reason + b'\n'))
+            log = self.repo / 'log'
+            self.assertEqual([line.split()[0] for line in log.read_text().splitlines()], ['test_synthetic'])
+            log.unlink()
+
+    def test_runner_evaluator(self):
+        path = self.repo / 'tools/devdsk.py'
+        path.write_text(path.read_text() + '''
+def isolated(*args):
+    import subprocess
+    return subprocess.CompletedProcess(args, 0, b'true\\n', b'CANARY')
+''')
+        result = self.runner()
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, b'', b'runner failed: evaluator\n'))
+
+    def test_runner_invalid_namespace_control(self):
+        path = self.repo / 'tools/linux_hosts.py'
+        path.write_text(path.read_text() + '''
+def run_process(*cmd, **kwargs):
+    import subprocess
+    assert cmd[0] == tool('bwrap')
+    Path('attempted').touch()
+    if '/absent' in cmd:
+        return subprocess.CompletedProcess(cmd, 2, b'', b'/absent: CANARY')
+    return subprocess.CompletedProcess(cmd, 0, b'127.0.0.1 localhost\\n', b'')
+''')
+        result = self.runner()
+        self.assertTrue((self.repo / 'attempted').exists())
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, b'', b'runner failed: bubblewrap\n'))
+
+    def test_runner_offline(self):
+        self.copy_fixture()
+        shutil.copyfile('tools/test_synthetic.py', self.repo / 'tools/test_synthetic.py')
+        result = self.runner()
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, b'offline isolation passed\n', b''))
+        self.assertFalse((self.repo / 'log').exists())  # no preparation or system jobs
+        self.assertFalse(list(self.repo.glob('runner.*')))
+
     def test_namespace_exit(self):
         path = self.repo / 'tools/linux_hosts.py'
-        probe = "sys.path.insert(0, 'tools'); import test_systems; test_systems.namespace_probe()"
+        probe = "sys.path.insert(0, 'tools'); import runner; runner.namespace_probe(root)"
         path.write_text(path.read_text().replace('sys.exit(0)', probe + '; sys.exit(0)', 1))
         result = self.just('linux-integration')
         self.assertEqual(result.returncode, 0, result.stderr)
