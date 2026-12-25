@@ -21,7 +21,8 @@ ISO = Path('hosts/iso/users/isouser.nix')
 FILES = (INPUT, TEST / 'with-input.nix', SOUL, SOPS, ISO)
 MARKER = b'"synthetic-v1"\n'
 SCHEMA_ERRORS = {(stage + '\n').encode(): stage for stage in (
-    'namespace denied', 'namespace setup', 'ptrace', 'strace', 'Landlock', 'setpriv',
+    'namespace denied', 'namespace creation', 'uid mapping', 'gid mapping', 'setgroups',
+    'child exec', 'unshare unknown', 'ptrace', 'strace', 'Landlock', 'setpriv',
     'network trace', 'schema evaluation', 'schema stderr', 'schema marker', 'schema rejection',
 )}
 PROBE = '''
@@ -54,6 +55,36 @@ def tool(name):
     return path
 
 
+def unshare_stage(result):
+    # util-linux 2.42.4: unshare(), map_id/setgroups_control, then errexec.
+    # Match the entire diagnostic and status, never a keyword or arbitrary path.
+    unknown = 'unshare unknown'
+    if result.stdout:
+        return unknown
+    message, _, error = result.stderr.rpartition(b': ')
+    denied = (b'Operation not permitted\n', b'Permission denied\n')
+    missing = b'No such file or directory\n'
+    if result.returncode == 1:
+        if message == b'unshare: unshare failed':
+            if error == b'Operation not permitted\n':
+                return 'namespace denied'
+            if error in (*denied, b'Invalid argument\n', b'No space left on device\n', b'Cannot allocate memory\n'):
+                return 'namespace creation'
+        maps = ((b'uid_map', 'uid mapping'), (b'gid_map', 'gid mapping'), (b'setgroups', 'setgroups'))
+        for name, stage in maps:
+            if message == b'unshare: cannot open /proc/self/' + name:
+                # setgroups_control silently accepts a missing control file.
+                if error in (*denied, b'Read-only file system\n') or (name != b'setgroups' and error == missing):
+                    return stage
+            if message == b'unshare: write failed /proc/self/' + name and error in (*denied, b'Invalid argument\n'):
+                return stage
+    elif message == b'unshare: failed to execute ' + os.fsencode(result.args[2]):
+        if ((result.returncode == 127 and error == missing) or
+                (result.returncode == 126 and error in (*denied, b'Exec format error\n'))):
+            return 'child exec'
+    return unknown
+
+
 def evaluate(root, expression):
     rules = ['--landlock-access', 'fs:read-file,read-dir,execute,write-file,remove-file,remove-dir,'
              'make-dir,make-reg,make-sym,make-fifo,make-char,make-block,make-sock,refer,truncate',
@@ -77,10 +108,8 @@ def evaluate(root, expression):
         # stages; never return a result (even a negative control) without proof.
         if result.returncode:
             err = result.stderr
-            if err == b'unshare: unshare failed: Operation not permitted\n':
-                raise Failure('namespace denied')
             if err.startswith(b'unshare:'):
-                raise Failure('namespace setup')
+                raise Failure(unshare_stage(result))
             if err.startswith((b'strace:', os.fsencode(tool('strace')) + b':')):
                 message = err.partition(b': ')[2]
                 raise Failure('ptrace' if message.startswith((b'ptrace', b'test_ptrace', b'PTRACE_')) else 'strace')

@@ -163,9 +163,28 @@ class Systems(unittest.TestCase):
             shutil.copyfile(file, self.repo / file)
         path = self.repo / 'tools/test_synthetic.py'
         text = path.read_text().removeprefix(STAGE)
+        denied = b'unshare: unshare failed: Operation not permitted\n'
+        mapping = b'unshare: write failed /proc/self/uid_map: Operation not permitted\n'
+        execute = b'unshare: failed to execute ' + os.fsencode(tool('strace')) + b': '
         for status, err, trace, reason in [
-            (1, b'unshare: unshare failed: Operation not permitted\n', None, 'namespace denied'),
-            (1, b'unshare: CANARY', None, 'namespace setup'),
+            (1, denied, None, 'namespace denied'),
+            (1, b'unshare: unshare failed: Invalid argument\n', None, 'namespace creation'),
+            (1, mapping, None, 'uid mapping'),
+            (1, b'unshare: cannot open /proc/self/gid_map: Permission denied\n', None, 'gid mapping'),
+            (1, b'unshare: write failed /proc/self/setgroups: Operation not permitted\n', None, 'setgroups'),
+            (126, execute + b'Permission denied\n', None, 'child exec'),
+            (127, execute + b'No such file or directory\n', None, 'child exec'),
+            (1, b'unshare: CANARY', None, 'unshare unknown'),
+            (1, denied + mapping, None, 'unshare unknown'),
+            (1, b'unshare: cannot open /proc/self/setgroups: No such file or directory\n', None, 'unshare unknown'),
+            (1, mapping + b'CANARY\n', None, 'unshare unknown'),
+            (1, mapping.replace(b'uid_map', b'CANARY/uid_map'), None, 'unshare unknown'),
+            (1, mapping.replace(b'Operation not permitted', b'CANARY'), None, 'unshare unknown'),
+            (1, denied.rstrip(), None, 'unshare unknown'),
+            (7, mapping, None, 'unshare unknown'),
+            (1, mapping, b'', 'unshare unknown'),
+            (126, b'unshare: failed to execute /CANARY/strace: Permission denied\n', None, 'unshare unknown'),
+            (127, execute + b'Permission denied\n', None, 'unshare unknown'),
             (1, os.fsencode(tool('strace')) + b': ptrace: CANARY', None, 'ptrace'),
             (1, b'strace: Cannot open /ptrace/CANARY', b'', 'strace'),
             (127, b'setpriv: landlock_create_ruleset failed: CANARY', b'', 'Landlock'),
@@ -185,6 +204,8 @@ class Systems(unittest.TestCase):
         if {reason == 'schema rejection'} and cmd[-1] == PROBE:
             return subprocess.CompletedProcess(cmd, 0, MARKER, b'')
         out = b'CANARY' if {reason == 'schema marker'} else MARKER
+        if {err.startswith(b'unshare:')}:
+            out = b'' if data is None else b'CANARY'
         return subprocess.CompletedProcess(cmd, {status}, out, {err!r})
 '''
                 path.write_text(text.replace('    os.umask(0o077)', '    os.umask(0o077)' + stub))
