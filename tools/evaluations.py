@@ -10,24 +10,44 @@ import tempfile
 
 sys.path.insert(0, 'tools')
 import devdsk
-from m1_common import Failure, emit, require, run_process
+from diagnostics import TARGETS, abort, decode, step
+from m1_common import (Failure, ProcessCloseFailure, emit, require, run_process, status,
+                       validating_output, validating_result)
 from test_synthetic import MARKER, SCHEMA_ERRORS, tool
 
 
-TARGETS = ('DevDsk', 'stonebark', 'iso', 'breezora')
+class PublicFailure(Failure):
+    """Fixed schema labels and the exact preparation rate-limit signal."""
 
 
 def child(script, *args, root, timeout=600):
-    result = run_process(sys.executable, '-I', '-B', f'tools/{script}.py', *args,
-                         env=dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root)), timeout=timeout)
-    if script == 'prepare' and result.stderr == b'archive HTTP 429\n':
-        raise Failure('archive HTTP 429')
+    with step(script):
+        return _child(script, *args, root=root, timeout=timeout)
+
+
+def _child(script, *args, root, timeout):
+    env = dict(PATH=os.environ['PATH'], HOME=str(root), TMPDIR=str(root), M1_CHILD='1')
+    try:
+        result = run_process(sys.executable, '-I', '-B', f'tools/{script}.py', *args, env=env, timeout=timeout)
+    except ProcessCloseFailure as error:
+        # Decode a failed wrapper normally. Never return stdout on close failure.
+        result = error.result
+        if not result.returncode and not result.stderr:
+            raise
+    if result.returncode == 1 and not result.stdout:
+        if script == 'prepare' and result.stderr == b'archive HTTP 429\n':
+            raise PublicFailure('archive HTTP 429')
+        detail = decode(script, args, result.stderr)
+        if detail:
+            raise detail
     if script == 'test_synthetic' and (result.returncode or result.stderr):
         reason = 'unknown' if result.returncode else 'unexpected stderr'
         if result.returncode == 1 and not result.stdout:
             reason = SCHEMA_ERRORS.get(result.stderr, 'unknown')
-        raise Failure(f'test_synthetic failed: {reason}')
-    require(result.returncode == 0 and not result.stderr, f'{script} failed')
+        label = reason.replace(' ', '-') if reason in SCHEMA_ERRORS.values() else status(result)
+        raise PublicFailure(f'test_synthetic failed: {reason}', reason=label)
+    if result.returncode or result.stderr:
+        raise Failure('child failed', reason=status(result))
     return result.stdout
 
 
@@ -62,18 +82,28 @@ def cleanup(root, before):
 
 
 def evaluate(store, target):
-    root = Path(tempfile.mkdtemp(prefix='evaluation.', dir=store.parent))
+    with step('copy', target):
+        root = Path(tempfile.mkdtemp(prefix='evaluation.', dir=store.parent))
     try:
-        before = root.lstat()
-        view = root / 'store'
-        copy = run_process(tool('cp'), '-RPT', '--reflink=auto', store, view, env={}, timeout=300)
-        require((copy.returncode, copy.stdout, copy.stderr) == (0, b'', b''), 'copy failed')
-        idle()
-        data = devdsk.record(view, child('devdsk', view, target, root=root), target)
-        cleanup(root, before)
+        with step('copy', target):
+            before = root.lstat()
+            view = root / 'store'
+            with validating_result(run_process, tool('cp'), '-RPT', '--reflink=auto', store, view,
+                                   env={}, timeout=300) as copy:
+                if copy.returncode or copy.stdout or copy.stderr:
+                    raise Failure('copy failed', reason=status(copy))
+            idle()
+        with step('record', target), validating_output(child, 'devdsk', view, target, root=root) as out:
+            data = devdsk.record(view, out, target)
+        with step('cleanup', target):
+            cleanup(root, before)
         return data
     except BaseException:
-        emit(f'{target}: check retained scratch {root}\n', 2)
+        if os.environ.get('M1_CHILD') != '1':
+            try:
+                emit(f'{target}: check retained scratch {root}\n', 2)
+            except (Failure, OSError):
+                pass
         raise
 
 
@@ -95,16 +125,20 @@ def subreaper():
 
 
 def check(name):
-    store = devdsk.prepared(name)
-    state(store, store / 'nix/store')
-    subreaper()
-    require(child('test_synthetic', root=store.parent) == MARKER, 'incomplete schema test')
-    idle()
+    with step('state'):
+        store = devdsk.prepared(name)
+        state(store, store / 'nix/store')
+        subreaper()
+    with step('schema'):
+        with validating_output(child, 'test_synthetic', root=store.parent) as out:
+            require(out == MARKER, 'incomplete schema test')
+        idle()
     records = []
     for target in TARGETS:
-        line = evaluate(store, target)
-        require(line.count(b'\n') == 1 and line.endswith(b',"target":"' + target.encode() + b'"}\n'),
-                f'incomplete {target} evaluation')
+        with step('report'):
+            line = evaluate(store, target)
+            require(line.count(b'\n') == 1 and line.endswith(b',"target":"' + target.encode() + b'"}\n'),
+                    f'incomplete {target} evaluation')
         records.append(line)
     return b''.join(records)
 
@@ -116,5 +150,5 @@ if __name__ == '__main__':
                 and sys.platform == 'linux' and os.uname().machine == 'x86_64' and os.getuid() == os.geteuid() != 0,
                 'usage: ./tools/run python3 -I -B tools/evaluations.py PREPARED_STORE (non-root x86_64 Linux)')
         emit(check(sys.argv[1]))
-    except (Failure, OSError, ValueError) as error:
-        sys.exit(str(error))
+    except Exception as error:
+        abort(error)

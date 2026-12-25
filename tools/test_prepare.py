@@ -1,4 +1,5 @@
 """Offline preparation controls; never contact an archive server here."""
+from contextlib import contextmanager
 import http.client
 import io
 import json
@@ -14,6 +15,8 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, 'tools')
 import prepare
+from diagnostics import detail
+import m1_common
 from m1_common import Failure
 
 
@@ -231,6 +234,63 @@ class Prepare(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertEqual(prepare.destination(str(self.store)), self.store)
         self.assertEqual(self.store.stat().st_mode & 0o777, 0o700)
+
+    def test_primary_before_archive_close(self):
+        class Archive:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                raise OSError('secondary')
+
+        with patch.object(tempfile, 'NamedTemporaryFile', return_value=Archive()), \
+                patch.object(prepare, 'download', side_effect=Failure('primary', reason='exit')), \
+                self.assertRaisesRegex(Failure, 'primary') as raised:
+            prepare.prepare(str(self.store))
+        self.assertEqual((raised.exception.operation, raised.exception.reason), ('download', 'exit'))
+        self.run_nix.assert_not_called()
+
+    def test_prefetch_process_close(self):
+        node = self.nodes[0]
+        expected = dict(hash=node['narHash'], storePath=node['path'])
+        valid = (json.dumps(expected, separators=(',', ':')) + '\n').encode()
+        with patch.object(prepare, 'capture', m1_common.capture), patch.object(subprocess, 'Popen') as launch:
+            proc = launch.return_value
+            proc.returncode = 0
+            proc.__exit__.side_effect = OSError
+            for out, reason in [(b'bad', 'invalid'), (valid, 'io')]:
+                self.store = self.root / reason
+                launch.reset_mock()
+                proc.communicate.return_value = out, b''
+                with self.subTest(reason=reason), self.assertRaises((Failure, OSError)) as raised:
+                    prepare.prepare(str(self.store))
+                error = detail(raised.exception)
+                self.assertEqual((error.operation, error.reason), ('import', reason))
+                launch.assert_called_once()
+                self.assertFalse((self.store / '.fixture-store').exists())
+
+    def test_prefetch_archive_close(self):
+        create = tempfile.NamedTemporaryFile
+
+        @contextmanager
+        def archive(**kwargs):
+            try:
+                with create(**kwargs) as file:
+                    yield file
+            finally:
+                if self.run_nix.call_count == 2:
+                    raise OSError('close')
+
+        for self.fault, expected in [('hash', ('import', 'invalid')), ('valid', ('download', 'io'))]:
+            self.store = self.root / self.fault
+            self.run_nix.reset_mock()
+            with self.subTest(fault=self.fault), patch.object(tempfile, 'NamedTemporaryFile', archive):
+                with self.assertRaises((Failure, OSError)) as raised:
+                    prepare.prepare(str(self.store))
+                error = detail(raised.exception)
+                self.assertEqual((error.operation, error.reason), expected)
+                self.assertEqual(self.run_nix.call_count, 2)
+                self.assertFalse((self.store / '.fixture-store').exists())
 
 
 if __name__ == '__main__':

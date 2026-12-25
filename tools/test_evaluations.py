@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, 'tools')
 import evaluations as e
+import m1_common
+from diagnostics import detail, record, step
 
 
 class Evaluations(unittest.TestCase):
@@ -118,6 +120,88 @@ class Evaluations(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout, result.stderr),
                              (1, b'', b'invalid prepared store\n'))
             self.assertEqual(os.listdir(tmp), [])
+
+    def test_exact_record(self):
+        wire = b'M1D1 iso verify exit invalid\n'
+        for script, args, code, out, err, accepted in [
+            ('devdsk', (self.store, 'iso'), 1, b'', wire, True),
+            ('evaluations', (), 1, b'', wire, True),
+            ('linux_hosts', (), 1, b'', wire, False),
+            ('prepare', (), 1, b'', wire, False),
+            ('devdsk', (self.store, 'DevDsk'), 1, b'', wire, False),
+            ('evaluations', (), 0, b'', wire, False),
+            ('evaluations', (), 1, b'partial', wire, False),
+            ('evaluations', (), 73, b'', wire, False),
+            *(('evaluations', (), 1, b'', f'M1D1 iso verify {reason} -\n'.encode(), False)
+              for reason in ('exit', 'signal', 'stderr')),
+            *(('evaluations', (), 1, b'', bad, False) for bad in (
+                wire * 2, wire[:-1], wire + b'\x1b[0m::error::CANARY', b'x' * 65536,
+                wire.replace(b'iso', b'CANARY'), wire.replace(b'verify', b'build'),
+                wire.replace(b'exit', b'ok'), wire.replace(b'exit', b'launch'), wire.replace(b' ', b'\t'), b'\xff' + wire)),
+        ]:
+            with self.subTest(script=script, code=code), patch.object(e, 'run_process', return_value=
+                    subprocess.CompletedProcess([], code, out, err)):
+                with self.assertRaises(e.Failure) as raised:
+                    e.child(script, *args, root=self.root)
+                self.assertEqual(raised.exception.operation, 'verify' if accepted else script)
+                self.assertNotIn('CANARY', str(raised.exception))
+
+    def test_raw_tool_cannot_supply_a_record(self):
+        with patch.dict(os.environ, M1_CHILD='1'), self.assertRaises(e.Failure) as raised, step('import'):
+            m1_common.capture(sys.executable, '-I', '-B', '-c', 'import sys; sys.exit("M1D1 - verify-pins signal -")')
+        self.assertEqual(record(raised.exception), 'M1D1 - import exit -')
+
+    def test_launch_and_timeout(self):
+        for cmd, reason in [(['/missing/CANARY'], 'launch'),
+                            ([sys.executable, '-I', '-c', 'import time; time.sleep(2)'], 'timeout')]:
+            with self.assertRaises(e.Failure) as raised:
+                e.run_process(*cmd, timeout=0.1)
+            self.assertEqual(raised.exception.reason, reason)
+
+    def test_process_close(self):
+        with patch.object(subprocess, 'Popen') as launch, patch.dict(os.environ, M1_CHILD='1'):
+            proc = launch.return_value
+            proc.__exit__.side_effect = OSError
+            for code, err, reason in [(17, b'', 'exit'), (-15, b'CANARY', 'signal'),
+                                      (0, b'CANARY', 'stderr'), (0, b'', 'io')]:
+                proc.returncode = code
+                proc.communicate.return_value = b'', err
+                with self.subTest(code=code, reason=reason):
+                    with self.assertRaises((e.Failure, OSError)) as raised, step('dependencies', 'stonebark-hosts'):
+                        m1_common.capture('fixture', env={})
+                    self.assertEqual(record(detail(raised.exception)), f'M1D1 stonebark-hosts dependencies {reason} -')
+
+            proc.returncode = 1
+            proc.communicate.return_value = b'', b'M1D1 iso verify exit invalid\n'
+            with self.assertRaises((e.Failure, OSError)) as raised:
+                e.child('devdsk', self.store, 'iso', root=self.root)
+            self.assertEqual(record(detail(raised.exception)), 'M1D1 iso verify exit invalid')
+
+            proc.returncode = 0
+            for out, reason in [(b'bad', 'invalid'), (b'', 'io')]:
+                proc.communicate.return_value = out, b''
+                with self.assertRaises((e.Failure, OSError)) as raised:
+                    e.child('prepare', self.store, root=self.root)
+                self.assertEqual(record(detail(raised.exception)), 'M1D1 - prepare io -')
+                with patch.object(e, 'child') as child, self.assertRaises((e.Failure, OSError)) as raised:
+                    e.evaluate(self.store, 'iso')
+                self.assertEqual(record(detail(raised.exception)), f'M1D1 iso copy {reason} -')
+                child.assert_not_called()
+
+            for out, expected in [(b'bad', 'schema invalid'), (e.MARKER, 'test_synthetic io')]:
+                proc.communicate.return_value = out, b''
+                with patch.object(e, 'subreaper'), patch.object(e, 'evaluate') as evaluate, \
+                        self.assertRaises((e.Failure, OSError)) as raised:
+                    e.check(str(self.store))
+                self.assertEqual(record(detail(raised.exception)), f'M1D1 - {expected} -')
+                evaluate.assert_not_called()
+
+    def test_copy_failure_survives_reporting_error(self):
+        bad = subprocess.CompletedProcess([], 0, b'', b'CANARY')
+        with patch.object(e, 'run_process', return_value=bad), patch.object(e, 'emit', side_effect=OSError), \
+                self.assertRaises(e.Failure) as raised:
+            e.evaluate(self.store, 'iso')
+        self.assertEqual((raised.exception.operation, raised.exception.reason), ('copy', 'stderr'))
 
 
 if __name__ == '__main__':

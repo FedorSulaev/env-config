@@ -1,4 +1,5 @@
 """Evaluate synthetic DevDsk, Stonebark, ISO or Breezora derivations without building them."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -10,7 +11,9 @@ import tempfile
 
 sys.path.insert(0, 'tools')
 import sources
-from m1_common import Failure, capture, emit, regular, require, run_process, tracked
+from diagnostics import abort, step
+from m1_common import (Failure, ProcessCloseFailure, capture, emit, regular, require, run_process, status,
+                       tracked, validating_output)
 from test_synthetic import FILES, tool
 
 
@@ -51,13 +54,14 @@ PREFIX = rb'/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-'
 def isolated(store, home, *cmd, source=None):
     env = dict(HOME=str(home), NIX_CONF_DIR=str(home), TMPDIR=str(home))
     # Query the pinned runtime read-only. Don't grant the evaluator the host store.
-    runtime = capture(tool('nix-store'), '--extra-experimental-features', 'read-only-local-store',
-                      '--store', 'local?read-only=true', '-qR', Path(cmd[0]).parents[1], env=env)
     rules = ['--landlock-access', 'fs:read-file,read-dir,execute,write-file,remove-file,remove-dir,'
              'make-dir,make-reg,make-sym,make-fifo,make-char,make-block,make-sock,refer,truncate']
-    for path in runtime.splitlines():
-        require(re.fullmatch(PREFIX + rb'[A-Za-z0-9+._=-]+', path), 'unexpected runtime path')
-        rules.extend(['--landlock-rule', f'path-beneath:read-file,read-dir,execute:{path.decode()}'])
+    with step('runtime'), validating_output(
+            capture, tool('nix-store'), '--extra-experimental-features', 'read-only-local-store',
+            '--store', 'local?read-only=true', '-qR', Path(cmd[0]).parents[1], env=env) as runtime:
+        for path in runtime.splitlines():
+            require(re.fullmatch(PREFIX + rb'[A-Za-z0-9+._=-]+', path), 'unexpected runtime path')
+            rules.extend(['--landlock-rule', f'path-beneath:read-file,read-dir,execute:{path.decode()}'])
     for path in ('/proc/self/maps', '/proc/stat', '/dev/null'):
         rules.extend(['--landlock-rule', f'path-beneath:read-file:{path}'])
     if source:
@@ -66,13 +70,25 @@ def isolated(store, home, *cmd, source=None):
         rules.extend(['--landlock-rule', 'path-beneath:read-file,read-dir,write-file,make-reg,'
                       f'make-dir,remove-file,remove-dir,truncate,refer,make-sym:{path}'])
     trace = Path(tempfile.mkdtemp(dir=home.parent)) / 'network'
-    result = run_process(tool('unshare'), '-Ucn', tool('strace'), '-f', '-qq', '--seccomp-bpf',
-                         '--kill-on-exit', '-o', trace, '-e', 'trace=%network', '-e', 'inject=socket:error=EPERM',
-                         tool('setpriv'), '--nnp', *rules, *cmd, env=env)
-    regular(trace)
-    info = trace.lstat()
-    require(info.st_nlink == 1 and not info.st_size and trace.read_bytes() == b'', 'network trace failed')
+    try:
+        result = run_process(tool('unshare'), '-Ucn', tool('strace'), '-f', '-qq', '--seccomp-bpf',
+                             '--kill-on-exit', '-o', trace, '-e', 'trace=%network', '-e', 'inject=socket:error=EPERM',
+                             tool('setpriv'), '--nnp', *rules, *cmd, env=env)
+    except ProcessCloseFailure as error:
+        check_trace(trace, error.result)
+        error.trace = 'valid'
+        raise
+    check_trace(trace, result)
     return result
+
+
+def check_trace(trace, result):
+    try:
+        regular(trace)
+        info = trace.lstat()
+        require(info.st_nlink == 1 and not info.st_size and trace.read_bytes() == b'', 'network trace failed')
+    except (Failure, OSError) as error:
+        raise Failure('network trace failed', reason=status(result), trace='invalid') from error
 
 
 def derivation(data, target):
@@ -131,7 +147,8 @@ ISO_WARNING = b"""evaluation warning: The user 'root' has multiple of the option
 
 def positive(result, target):
     expected = ISO_WARNING if target == 'iso' else b''
-    require(result.returncode == 0 and result.stderr == expected, f'{target} evaluation failed')
+    if result.returncode or result.stderr != expected:
+        raise Failure('evaluation failed', reason=status(result), trace='valid')
     return result.stdout
 
 
@@ -240,42 +257,72 @@ EXPR = '''
 
 def evaluate(name, target='DevDsk'):
     require(target in TARGET_FILES, 'unsupported target')
-    store = prepared(name)
-    tempfile.tempdir = str(store.parent)
-    graph = sources.project()
-    require(hashlib.sha256(graph).hexdigest() == sources.GRAPH, 'unexpected public graph')
-    pins = {n['path']: n['narHash'] for n in json.loads(graph)['nodes'].values()}
-    inventory(store, pins)
-    work = Path(tempfile.mkdtemp(prefix='devdsk.', dir=store.parent))
-    src = work / 'source'
-    snapshot(src, graph, target)
+    with step('evaluate', target):
+        return _evaluate(name, target)
+
+
+def _evaluate(name, target):
+    with step('prepared'):
+        store = prepared(name)
+        tempfile.tempdir = str(store.parent)
+    with step('projection'):
+        graph = sources.project()
+        require(hashlib.sha256(graph).hexdigest() == sources.GRAPH, 'unexpected public graph')
+        pins = {n['path']: n['narHash'] for n in json.loads(graph)['nodes'].values()}
+    with step('inventory'):
+        inventory(store, pins)
+    with step('snapshot'):
+        work = Path(tempfile.mkdtemp(prefix='devdsk.', dir=store.parent))
+        src = work / 'source'
+        snapshot(src, graph, target)
     opts = ['--store', store, '--option', 'builders', '', '--option', 'max-jobs', '0',
             '--option', 'substituters', '', '--option', 'substitute', 'false',
             '--option', 'allow-import-from-derivation', 'false']
 
-    def run(*cmd, source=None):
-        return isolated(store, Path(tempfile.mkdtemp(dir=work)), *cmd, source=source)
+    @contextmanager
+    def run(operation, *cmd, source=None):
+        close = None
+        with step(operation):
+            try:
+                result = isolated(store, Path(tempfile.mkdtemp(dir=work)), *cmd, source=source)
+            except ProcessCloseFailure as error:
+                if error.trace != 'valid':  # Runtime query, not the isolated command.
+                    raise
+                result, close = error.result, error.close_error
+        # An expected ISO warning or negative exit must not mask a close error.
+        with step(operation, trace='valid'):
+            yield result
+            if close is not None:
+                raise close
 
-    def nix(*args, source=None):
-        result = run(tool('nix'), '--extra-experimental-features', 'nix-command', '--offline',
-                     *opts, *args, source=source)
-        require(result.returncode == 0 and not result.stderr, f'store command failed: {args[0]}')
-        return result.stdout
+    @contextmanager
+    def nix(operation, *args, source=None):
+        with run(operation, tool('nix'), '--extra-experimental-features', 'nix-command', '--offline',
+                 *opts, *args, source=source) as result:
+            if result.returncode or result.stderr:
+                raise Failure('store command failed', reason=status(result))
+            yield result.stdout
 
-    info = json.loads(nix('path-info', '--all', '--json', '--json-format', '1'))
-    require({k: v['narHash'] for k, v in info.items()} == pins, 'unexpected store inventory')
-    require(not nix('--quiet', 'store', 'verify', '--all', '--no-trust'), 'unexpected verification output')
-    path = nix('store', 'add', '--name', 'source', src, source=src)
-    nar = nix('hash', 'path', src, source=src)
-    require(re.fullmatch(PREFIX + b'source\n', path) and re.fullmatch(rb'sha256-[A-Za-z0-9+/]{43}=\n', nar),
-            'invalid snapshot')
+    with nix('path-info', 'path-info', '--all', '--json', '--json-format', '1') as data:
+        info = json.loads(data)
+        require({k: v['narHash'] for k, v in info.items()} == pins, 'unexpected store inventory')
+    with nix('verify', '--quiet', 'store', 'verify', '--all', '--no-trust') as out:
+        require(not out, 'unexpected verification output')
+    with nix('add', 'store', 'add', '--name', 'source', src, source=src) as path:
+        require(re.fullmatch(PREFIX + b'source\n', path), 'invalid snapshot path')
+    with nix('hash', 'hash', 'path', src, source=src) as nar:
+        require(re.fullmatch(rb'sha256-[A-Za-z0-9+/]{43}=\n', nar), 'invalid snapshot hash')
     cmd = [tool('nix-instantiate'), *opts, '--extra-experimental-features', 'flakes',
            '--pure-eval', '--restrict-eval', '--option', 'allowed-uris', 'path:/nix/store',
            '--eval', '--read-write-mode', '--strict', '--json', '--expr', EXPR,
            '--argstr', 'path', path[:-1], '--argstr', 'narHash', nar[:-1],
            '--argstr', 'target', target, '--arg', 'negative']
-    data = record(store, positive(run(*cmd, 'false'), target), target)
-    require(rejected(run(*cmd, 'true', '--log-format', 'internal-json'), target), 'missing rejection')
+    with run('positive', *cmd, 'false') as result:
+        data = record(store, positive(result, target), target)
+    with run('negative', *cmd, 'true', '--log-format', 'internal-json') as result:
+        if result.returncode != 1:
+            raise Failure('missing rejection', reason=status(result))
+        require(rejected(result, target), 'missing rejection')
     return data
 
 
@@ -287,5 +334,5 @@ if __name__ == '__main__':
                 'use ./tools/run python3 -I -B tools/devdsk.py PREPARED_STORE '
                 '[DevDsk|stonebark|stonebark-hosts|iso|breezora] on x86_64 Linux')
         emit(evaluate(*sys.argv[1:]))
-    except (Failure, OSError, ValueError) as error:
-        sys.exit(str(error))
+    except Exception as error:
+        abort(error)

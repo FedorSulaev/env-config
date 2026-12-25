@@ -14,7 +14,8 @@ import tempfile
 
 sys.path.insert(0, 'tools')
 import sources
-from m1_common import Failure, capture, regular, require
+from diagnostics import abort, step
+from m1_common import Failure, capture, preserve, regular, require, validating_output
 
 
 def validate_destination(name):
@@ -43,9 +44,9 @@ def download(node, archive):
     signal.alarm(120)
     try:
         # Never hand a network URL to a redirecting client.
-        with closing(http.client.HTTPSConnection('codeload.github.com', timeout=30)) as client:
+        with preserve(closing(http.client.HTTPSConnection('codeload.github.com', timeout=30))) as client:
             client.request('GET', f"/{node['repo']}/tar.gz/{node['rev']}")
-            with closing(client.getresponse()) as response:
+            with preserve(closing(client.getresponse())) as response:
                 require(response.status == 200, f'archive HTTP {response.status}')
                 length = response.length
                 while block := response.read(1024 * 1024):
@@ -58,47 +59,51 @@ def download(node, archive):
 
 
 def prepare(name):
-    store = destination(name)
-    data = sources.project()
-    require(hashlib.sha256(data).hexdigest() == sources.GRAPH, 'unexpected public graph')
-    nodes = json.loads(data)['nodes'].values()
-    tool = shutil.which('nix')
-    require(tool and tool.startswith('/nix/store/'), 'expected pinned nix')
-    home = store / 'home'
-    home.mkdir(mode=0o700)
+    with step('destination'):
+        store = destination(name)
+    with step('projection'):
+        data = sources.project()
+        require(hashlib.sha256(data).hexdigest() == sources.GRAPH, 'unexpected public graph')
+        nodes = json.loads(data)['nodes'].values()
+        tool = shutil.which('nix')
+        require(tool and tool.startswith('/nix/store/'), 'expected pinned nix')
+        home = store / 'home'
+        home.mkdir(mode=0o700)
 
     def nix(*args):
-        return capture(tool, '--extra-experimental-features', 'nix-command', '--store', store,
-                       '--option', 'builders', '', '--option', 'substituters', '',
-                       '--option', 'download-attempts', '1', '--offline', *args,
-                       env=dict(HOME=str(home), NIX_CONF_DIR=str(home), TMPDIR=str(home)))
+        return validating_output(capture, tool, '--extra-experimental-features', 'nix-command', '--store', store,
+                                 '--option', 'builders', '', '--option', 'substituters', '',
+                                 '--option', 'download-attempts', '1', '--offline', *args,
+                                 env=dict(HOME=str(home), NIX_CONF_DIR=str(home), TMPDIR=str(home)))
 
     for node in nodes:
-        with tempfile.NamedTemporaryFile(dir=home, suffix='.tar.gz') as archive:
+        with step('download'), preserve(tempfile.NamedTemporaryFile(dir=home, suffix='.tar.gz')) as archive:
             download(node, archive)
-            result = nix('store', 'prefetch-file', '--json', '--name', 'source',
-                         '--unpack', '--expected-hash', node['narHash'], Path(archive.name).as_uri())
-        expected = dict(hash=node['narHash'], storePath=node['path'])
-        require(result == (json.dumps(expected, separators=(',', ':')) + '\n').encode(),
-                'unexpected prefetch result')
+            with step('import'), nix('store', 'prefetch-file', '--json', '--name', 'source',
+                                     '--unpack', '--expected-hash', node['narHash'], Path(archive.name).as_uri()) as result:
+                expected = dict(hash=node['narHash'], storePath=node['path'])
+                require(result == (json.dumps(expected, separators=(',', ':')) + '\n').encode(),
+                        'unexpected prefetch result')
 
-    db = store / 'nix/var/nix/db/db.sqlite'
-    regular(db)
-    require(db.stat().st_size, 'empty local database')
-    for path in [store / 'nix/store', *(store / n['path'][1:] for n in nodes)]:
-        require(stat.S_ISDIR(path.lstat().st_mode), 'expected direct store directory')
-    actual = nix('path-info', '--all')
-    require(sorted(actual.splitlines(True)) == sorted((n['path'] + '\n').encode() for n in nodes),
-            'unexpected store inventory')
+    with step('inventory'):
+        db = store / 'nix/var/nix/db/db.sqlite'
+        regular(db)
+        require(db.stat().st_size, 'empty local database')
+        for path in [store / 'nix/store', *(store / n['path'][1:] for n in nodes)]:
+            require(stat.S_ISDIR(path.lstat().st_mode), 'expected direct store directory')
+        with nix('path-info', '--all') as actual:
+            require(sorted(actual.splitlines(True)) == sorted((n['path'] + '\n').encode() for n in nodes),
+                    'unexpected store inventory')
     # Check contents, not signatures: the reviewed NAR hashes are the trust anchor.
-    require(not nix('--quiet', 'store', 'verify', '--all', '--no-trust'),
-            'unexpected verification output')
+    with step('verify-pins'), nix('--quiet', 'store', 'verify', '--all', '--no-trust') as out:
+        require(not out, 'unexpected verification output')
 
     # Never replace the final name. Two links do not count as completion.
-    pending = store / '.fixture-store.pending'
-    pending.touch(mode=0o600, exist_ok=False)
-    os.link(pending, store / '.fixture-store', follow_symlinks=False)
-    pending.unlink()
+    with step('marker'):
+        pending = store / '.fixture-store.pending'
+        pending.touch(mode=0o600, exist_ok=False)
+        os.link(pending, store / '.fixture-store', follow_symlinks=False)
+        pending.unlink()
 
 
 if __name__ == '__main__':
@@ -107,5 +112,7 @@ if __name__ == '__main__':
         # Don't let the projection fall back to a shared temporary directory.
         tempfile.tempdir = os.environ.get('TMPDIR')
         prepare(sys.argv[1])
-    except (Failure, OSError, http.client.HTTPException) as error:
-        sys.exit(str(error))
+    except Exception as error:
+        if isinstance(error, Failure) and str(error) == 'archive HTTP 429':
+            sys.exit('archive HTTP 429')
+        abort(error)

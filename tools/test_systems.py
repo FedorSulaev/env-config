@@ -242,9 +242,11 @@ sys.addaudithook(deny)
 ''')
         result = self.just('linux-integration')
         self.assertEqual((result.returncode, result.stdout), (1, b''))
-        self.assertIn(b'cleanup denied', result.stderr)
+        self.assertIn(b'M1D1 - cleanup io -', result.stderr)
+        self.assertNotIn(b'cleanup denied', result.stderr)
         root, = self.repo.glob('systems.*')
-        self.assertIn(b'check retained scratch ' + os.fsencode(root), result.stderr)
+        self.assertIn(b'check retained scratch', result.stderr)
+        self.assertNotIn(os.fsencode(root), result.stderr)
         self.assertTrue((root / 'store/.fixture-store').exists())
 
     def test_stop(self):
@@ -257,6 +259,7 @@ sys.addaudithook(deny)
                 result = self.just(mode)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(b'check retained scratch', result.stderr)
+                self.assertIn(b'M1D1 - report invalid -', result.stderr)
                 self.assertFalse(result.stdout)
             self.assertNotEqual(self.just('--set', 'm1', 'true', mode).returncode, 0)
 
@@ -275,6 +278,83 @@ sys.addaudithook(deny)
             self.assertEqual(log.read_text().splitlines()[-1].split()[0], stage)
             path.write_text(text)
             log.unlink()
+
+    def test_child_diagnostics(self):
+        for mode, stage, fault, reason in [
+            ('evaluation', 'evaluations', 'print("CANARY", file=sys.stderr)', 'stderr'),
+            ('evaluation', 'evaluations', 'sys.exit(73)', 'exit'),
+            ('linux-integration', 'linux_hosts', 'os.kill(os.getpid(), 15)', 'signal'),
+        ]:
+            path = self.repo / 'tools' / (stage + '.py')
+            text = path.read_text()
+            path.write_text(text.replace('sys.exit(0)', fault + '; sys.exit(0)', 1))
+            result = self.just(mode)
+            self.assertEqual((result.returncode, result.stdout), (1, b''))
+            self.assertIn(f'M1 failed: {mode} M1D1 - {stage} {reason} -\n'.encode(), result.stderr)
+            self.assertNotIn(b'CANARY', result.stderr)
+            self.assertNotIn(os.fsencode(self.repo), result.stderr)
+            path.write_text(text)
+
+    def test_shared_evaluator_diagnostics(self):
+        # Real nested evaluation and direct Linux calls. Only preparation,
+        # schema and the operations feeding the first isolated command are fake.
+        for name in ('evaluations', 'linux_hosts'):
+            path = self.repo / f'tools/{name}.py'
+            path.write_text(path.read_text().removeprefix(STAGE))
+        schema = self.repo / 'tools/test_synthetic.py'
+        schema.write_text(schema.read_text().replace('assert not store.exists()', 'pass'))
+        path = self.repo / 'tools/devdsk.py'
+        text = path.read_text()
+        stub = """
+import subprocess
+sources.project = lambda: b'{"nodes":{}}'
+sources.GRAPH = hashlib.sha256(sources.project()).hexdigest()
+inventory = snapshot = lambda *args: None
+capture = lambda *args, **kwargs: b''
+def run_process(*cmd, **kwargs):
+    payload = TRACE
+    if payload is not None:
+        cmd[cmd.index('-o') + 1].write_bytes(payload)
+    return subprocess.CompletedProcess(cmd, CODE, b'', b'::error::CANARY')
+"""
+        for trace, code, reason in [(None, -15, 'signal invalid'), (b'', 0, 'stderr valid'),
+                                    (b'CANARY', 73, 'exit invalid')]:
+            anchor = "if __name__ == '__main__':"
+            path.write_text(text.replace(anchor, stub.replace('TRACE', repr(trace)).replace('CODE', str(code)) + anchor))
+            for mode, target in [('evaluation', 'DevDsk'), ('linux-integration', 'stonebark-hosts')]:
+                result = self.just(mode)
+                self.assertEqual((result.returncode, result.stdout), (1, b''))
+                self.assertNotIn(b'CANARY', result.stderr)
+                self.assertIn(f'M1 failed: {mode} M1D1 {target} path-info {reason}\n'.encode(), result.stderr)
+
+    def test_prepare_diagnostics(self):
+        path = self.repo / 'tools/prepare.py'
+        text = path.read_text().removeprefix(STAGE)
+        for fault, expected in [
+            ("raise Failure('archive HTTP 429')", b'archive HTTP 429'),
+            ("raise TimeoutError('CANARY')", b'M1D1 - download timeout -'),
+            ("capture(sys.executable, '-I', '-c', 'import sys; sys.exit(\"CANARY\")')",
+             b'M1D1 - download exit -'),
+        ]:
+            # Replace the entire network boundary; the archive server is never contacted.
+            start = text.index('def download(')
+            end = text.index('def prepare(')
+            stub = "sources.project = lambda: b'{\"nodes\":{\"a\":{}}}'\nsources.GRAPH = hashlib.sha256(sources.project()).hexdigest()\n"
+            path.write_text(text[:start] + stub + 'def download(*args):\n    ' + fault + '\n' + text[end:])
+            result = self.just('evaluation')
+            self.assertEqual((result.returncode, result.stdout), (1, b''))
+            self.assertIn(expected, result.stderr)
+            self.assertNotIn(b'CANARY', result.stderr)
+
+    def test_second_schema(self):
+        path = self.repo / 'tools/evaluations.py'
+        path.write_text(path.read_text().removeprefix(STAGE))
+        path = self.repo / 'tools/test_synthetic.py'
+        path.write_text(path.read_text().replace('assert not store.exists()',
+                                                 "if store.exists(): sys.exit('uid mapping')"))
+        result = self.just('evaluation')
+        self.assertEqual((result.returncode, result.stdout), (1, b''))
+        self.assertIn(b'M1D1 - test_synthetic uid-mapping -', result.stderr)
 
 
 if __name__ == '__main__':
