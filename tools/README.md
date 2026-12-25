@@ -284,9 +284,13 @@ inodes. The isolation and network requirements above still apply. Choose one:
 
 Each invocation checks the isolated schema before downloading the 16 public
 pins once. `test_synthetic failed` reports only a fixed stage or `unknown`,
-not child output. `namespace denied` means `unshare -Ucn` reported EPERM;
-it does not identify which namespace or policy caused it. `network trace`
-means missing, invalid or nonempty evidence, not proof of network access.
+not child output. For `unshare -Ucn`, `namespace denied` (EPERM) and
+`namespace creation` refer to the combined namespace request. `uid mapping`,
+`setgroups` and `gid mapping` refer to current-ID setup via `/proc/self`;
+`child exec` means launching strace failed. Unrecognized unshare diagnostics
+report `unshare unknown`. These labels identify diagnostic signatures, not
+which namespace or policy is responsible. `network trace` means missing,
+invalid or nonempty evidence, not proof of network access.
 `check` evaluates in copies before integration consumes the original.
 Require exit 0, empty stderr and the complete reports above. Allow ten minutes
 for preparation, thirty for evaluation and fifteen for integration. Success
