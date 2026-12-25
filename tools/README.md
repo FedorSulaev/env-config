@@ -304,6 +304,37 @@ Do not retry rate-limited downloads. For offline dispatch and failure tests,
 run `./tools/run python3 -I -B tools/test_systems.py`. These use temporary CLI
 stand-ins and real rootless Bubblewrap with the pinned coreutils closure.
 
+### Reading a failed system gate
+
+`evaluation`, `linux-integration` and the system phase of `check` report
+`M1 failed: GATE M1D1 TARGET OPERATION REASON TRACE`. The gate is the recipe;
+`-` means no target or no trace classification. For example,
+`evaluation M1D1 DevDsk verify stderr valid` means that the store verification
+exited zero with unexpected stderr and the network trace passed. It does not
+identify the warning. `invalid` in the trace field means missing, unsafe or
+nonempty evidence, not proof of network use. With an invalid trace, `stderr`,
+`exit` and `signal` describe the observed process, not a separate contract
+failure. Even the expected ISO warning (`positive stderr invalid`) or exit 1
+from a rejection control (`negative exit invalid`) cannot pass without a valid
+trace. `runtime` is the closure query before isolation.
+`positive` and `negative` distinguish the requested evaluation
+from its mandatory rejection control. The Linux gate continues through signed
+dependencies, build, closure and lookup controls only on successful evaluation.
+
+Reasons include `launch`, `timeout`, `signal`, `exit`, `stderr`, `invalid`
+(contract mismatch), `io` and `unknown`. A wrapper operation such as
+`evaluations` or `linux_hosts` describes its process boundary, not a Nix exit.
+The initial schema and archive HTTP 429 labels above remain special cases.
+The second schema can report the same fixed stages with spaces replaced by
+hyphens. No label allows success or retry. A killed process may leave no label.
+
+Only an expected wrapper with exit 1, empty stdout and one exact, bounded
+failure record can supply inner detail. Never forward child output as a record.
+The limit is on diagnostics, not process capture. Do not upload retained scratch.
+The private directory remains under the original `TMPDIR` (`systems.*`).
+These rules do not redact standalone local tool invocations or static lint logs.
+Run `./tools/run python3 -I -B tools/test_systems.py` for offline fault checks.
+
 ## Tool versions
 
 To inspect the selected package versions, including statix (no `--version`):

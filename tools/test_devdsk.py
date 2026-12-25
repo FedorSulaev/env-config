@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, 'tools')
 import devdsk as d
+from diagnostics import detail, record
 
 
 class DevDsk(unittest.TestCase):
@@ -425,6 +426,84 @@ class DevDsk(unittest.TestCase):
                             else b'unsupported target\n')
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b'', expected))
             self.assertEqual(os.listdir(tmp), [])
+
+    def test_isolated_trace_and_close(self):
+        graph = b'{"nodes":{}}'
+        path = b'/nix/store/' + b'0' * 32 + b'-source\n'
+        nar = b'sha256-' + b'A' * 43 + b'=\n'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d.tempfile, 'tempdir', tmp), \
+                patch.object(d, 'prepared', return_value=Path(tmp) / 'store'), \
+                patch.object(d.sources, 'project', return_value=graph), \
+                patch.object(d.sources, 'GRAPH', d.hashlib.sha256(graph).hexdigest()), \
+                patch.object(d, 'inventory'), patch.object(d, 'snapshot'), patch.object(d, 'record'), \
+                patch.object(d, 'capture', return_value=b''), patch.object(subprocess, 'Popen') as launch:
+            proc = launch.return_value
+
+            def communicate(timeout):
+                cmd = launch.call_args.args[0]
+                code, out, err = next(results)
+                proc.returncode = code
+                if launch.call_count == count and close:
+                    proc.__exit__.side_effect = OSError
+                if launch.call_count < count or valid:
+                    cmd[cmd.index('-o') + 1].write_bytes(b'')
+                return out, err
+
+            proc.communicate.side_effect = communicate
+            store = [(0, out, b'') for out in (b'{}', b'', path, nar)]
+            positive = (0, b'data', d.ISO_WARNING)
+            for replies, valid, close, expected in [
+                ([*store, positive], False, False, 'positive stderr invalid'),
+                ([*store, positive, (1, b'', b'CANARY')], False, False, 'negative exit invalid'),
+                ([*store, positive], True, True, 'positive io valid'),
+                ([*store, (0, b'data', b'')], True, True, 'positive invalid valid'),
+                ([*store, positive, (0, b'', b'')], True, True, 'negative invalid valid'),
+                ([store[0]], False, True, 'path-info invalid invalid'),
+                ([store[0]], True, True, 'path-info io valid'),
+                ([store[0], (0, b'extra', b'')], True, True, 'verify invalid valid'),
+                ([(1, b'', b'M1D1 iso verify signal invalid\n')], True, False, 'path-info exit valid'),
+                ([(-15, b'', b'CANARY')], True, True, 'path-info signal valid'),
+                ([(17, b'', b'CANARY')], False, True, 'path-info exit invalid'),
+            ]:
+                launch.reset_mock()
+                proc.__exit__.side_effect = None
+                count, results = len(replies), iter(replies)
+                with self.subTest(expected=expected):
+                    with self.assertRaises((d.Failure, OSError)) as raised:
+                        d.evaluate('fixture', 'iso')
+                    self.assertEqual(record(detail(raised.exception)), 'M1D1 iso ' + expected)
+                    self.assertEqual(launch.call_count, count)
+
+    def test_runtime_close(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, 'Popen') as launch:
+            proc = launch.return_value
+            proc.returncode = 0
+            proc.__exit__.side_effect = OSError
+            for out, reason in [(b'bad path\n', 'invalid'), (b'', 'io')]:
+                launch.reset_mock()
+                proc.communicate.return_value = out, b''
+                with self.assertRaises((d.Failure, OSError)) as raised:
+                    d.isolated(Path(tmp), Path(tmp) / 'home', d.tool('nix'))
+                error = detail(raised.exception)
+                self.assertEqual((error.operation, error.reason, error.trace), ('runtime', reason, '-'))
+                launch.assert_called_once()
+
+    def test_isolated_contract_failure(self):
+        graph = b'{"nodes":{}}'
+        path = b'/nix/store/' + b'0' * 32 + b'-source\n'
+        nar = b'sha256-' + b'A' * 43 + b'=\n'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d.tempfile, 'tempdir', tmp), \
+                patch.object(d, 'prepared', return_value=Path(tmp) / 'store'), \
+                patch.object(d.sources, 'project', return_value=graph), \
+                patch.object(d.sources, 'GRAPH', d.hashlib.sha256(graph).hexdigest()), \
+                patch.object(d, 'inventory'), patch.object(d, 'snapshot'), patch.object(d, 'record'):
+            for outputs, op in [([b'{}', b'extra'], 'verify'), ([b'{}', b'', path, nar, b'data'], 'negative')]:
+                results = [subprocess.CompletedProcess([], 0, out, b'') for out in outputs]
+                results.append(subprocess.CompletedProcess([], 1, b'', b'not the expected rejection\n'))
+                with patch.object(d, 'isolated', side_effect=results), self.assertRaises(d.Failure) as raised:
+                    d.evaluate('fixture')
+                error = raised.exception
+                self.assertEqual((error.operation, error.reason, error.trace), (op, 'invalid', 'valid'))
 
 
 if __name__ == '__main__':

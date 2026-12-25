@@ -50,13 +50,24 @@ class Sources(unittest.TestCase):
             with self.subTest(code=code, out=out, err=err):
                 result = subprocess.CompletedProcess([], code, out, err)
                 with patch.object(sources, 'run_process', return_value=result) as run:
-                    with self.assertRaisesRegex(sources.Failure, '^invalid fixed path$'):
+                    with self.assertRaisesRegex(sources.Failure, '^invalid fixed path$') as raised:
                         sources.project()
+                    self.assertEqual(raised.exception.reason, 'exit' if code else 'stderr' if err else 'invalid')
                     run.assert_called_once()
                     args, kwargs = run.call_args
                     self.assertEqual(args[1:6], ('--store', 'dummy://', '--print-fixed-path',
                                                  '--recursive', 'sha256'))
                     self.assertEqual(set(kwargs['env']), {'HOME', 'NIX_CONF_DIR'})
+
+    def test_fixed_path_close(self):
+        with patch.object(subprocess, 'Popen') as launch:
+            proc = launch.return_value
+            proc.returncode = 0
+            proc.communicate.return_value = b'bad', b''
+            proc.__exit__.side_effect = OSError
+            with self.assertRaisesRegex(sources.Failure, '^invalid fixed path$'):
+                sources.project()
+            launch.assert_called_once()
 
     def test_wrong_graph(self):
         # Valid tool output, but not the reviewed graph.

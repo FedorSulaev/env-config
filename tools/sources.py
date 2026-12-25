@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).absolute().parent))
-from m1_common import Failure, emit, regular, require, run_process
+from m1_common import Failure, emit, preserve, regular, require, run_process, status, validating_result
 
 
 KEYS = ('nixpkgs_4 flake-parts nixpkgs-lib home-manager_2 nix-darwin disko NixVirt '
@@ -21,11 +21,12 @@ GRAPH = 'bfadba02dae8c4fd818e8c4eaac0e703d2963c9f2cbbfaf049d0d2f89090c66b'
 
 def fixed_path(tool, home, nar):
     require(re.fullmatch(r'sha256-[A-Za-z0-9+/]{43}=', nar), 'invalid public hash')
-    result = run_process(tool, '--store', 'dummy://', '--print-fixed-path', '--recursive',
-                         'sha256', nar, 'source', env=dict(HOME=home, NIX_CONF_DIR=home))
-    require(result.returncode == 0 and not result.stderr and
-            re.fullmatch(rb'/nix/store/[a-z0-9]{32}-source\n', result.stdout), 'invalid fixed path')
-    return result.stdout[:-1].decode('ascii')
+    with validating_result(run_process, tool, '--store', 'dummy://', '--print-fixed-path', '--recursive',
+                           'sha256', nar, 'source', env=dict(HOME=home, NIX_CONF_DIR=home)) as result:
+        if result.returncode or result.stderr:
+            raise Failure('invalid fixed path', reason=status(result))
+        require(re.fullmatch(rb'/nix/store/[a-z0-9]{32}-source\n', result.stdout), 'invalid fixed path')
+        return result.stdout[:-1].decode('ascii')
 
 
 def project():
@@ -39,7 +40,7 @@ def project():
     tool = shutil.which('nix-store')
     require(tool and tool.startswith('/nix/store/'), 'expected pinned nix-store')
     public = {}
-    with tempfile.TemporaryDirectory() as home:
+    with preserve(tempfile.TemporaryDirectory()) as home:
         for key in KEYS:
             item = nodes[key]
             pin = item['locked']

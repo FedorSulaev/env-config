@@ -1,4 +1,5 @@
 """Offline controls for the synthetic Stonebark Linux check."""
+from contextlib import contextmanager
 from pathlib import Path
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, 'tools')
 import linux_hosts as h
+from diagnostics import detail
 
 
 class LinuxHosts(unittest.TestCase):
@@ -98,6 +100,72 @@ class LinuxHosts(unittest.TestCase):
             else:
                 with self.assertRaises(h.Failure):
                     h.answer(result, name)
+
+    def test_lookup_stage(self):
+        missing = subprocess.CompletedProcess([], 2, b'', b'')
+        wrong = subprocess.CompletedProcess([], 0, b'192.0.2.21 ' + h.NAMES[0] + b'\n', b'')
+        failed = subprocess.CompletedProcess([], -15, b'', b'CANARY')
+        for results, stage in [([failed], 'lookup-absent'), ([missing, failed], 'lookup-wrong'),
+                               ([missing, wrong, failed], 'lookup')]:
+            with patch.object(h, 'run_process', side_effect=results), self.assertRaises(h.Failure) as raised:
+                h.lookups([], '/resolver', b'fixture')
+            self.assertEqual((raised.exception.operation, raised.exception.reason), (stage, 'signal'))
+
+    def test_lookup_close(self):
+        fdopen = h.os.fdopen
+        good = [subprocess.CompletedProcess([], 2, b'', b''),
+                subprocess.CompletedProcess([], 0, b'192.0.2.21 ' + h.NAMES[0] + b'\n', b''),
+                subprocess.CompletedProcess([], 0, b'192.0.2.10 ' + h.NAMES[0] + b'\n', b'')]
+        failed = subprocess.CompletedProcess([], -15, b'', b'CANARY')
+
+        @contextmanager
+        def stream(*args, **kwargs):
+            try:
+                with fdopen(*args, **kwargs) as file:
+                    yield file
+            finally:
+                if run.call_count == index + 1:
+                    raise OSError('close')
+
+        for index, stage in enumerate(('lookup-absent', 'lookup-wrong', 'lookup')):
+            for result, reason in [(failed, 'signal'), (good[index], 'io')]:
+                with self.subTest(stage=stage, reason=reason), patch.object(h.os, 'fdopen', stream), \
+                        patch.object(h, 'run_process', side_effect=[*good[:index], result]) as run:
+                    with self.assertRaises((h.Failure, OSError)) as raised:
+                        h.lookups([], '/resolver', b'fixture')
+                    error = detail(raised.exception)
+                    self.assertEqual((error.operation, error.reason), (stage, reason))
+
+    def test_dependency_process_close(self):
+        paths = b'{"output":"/out","getent":"/resolver","stdenvNoCC":"/dep"}'
+        with tempfile.TemporaryDirectory() as tmp, patch.object(h.devdsk, 'prepared', return_value=Path(tmp) / 'store'), \
+                patch.object(h.devdsk, 'evaluate'), patch.object(h.devdsk, 'record', return_value=paths), \
+                patch.object(subprocess, 'Popen') as launch:
+            proc = launch.return_value
+            proc.returncode = 0
+            proc.__exit__.side_effect = OSError
+            for out, reason in [(b'bad', 'invalid'), (b'', 'io')]:
+                launch.reset_mock()
+                proc.communicate.return_value = out, b''
+                with self.assertRaises((h.Failure, OSError)) as raised:
+                    h.check('fixture')
+                error = detail(raised.exception)
+                self.assertEqual((error.operation, error.reason), ('dependencies', reason))
+                launch.assert_called_once()
+
+    def test_absence_process_close(self):
+        with patch.object(subprocess, 'Popen') as launch:
+            proc = launch.return_value
+            proc.communicate.return_value = b'', b''
+            proc.__exit__.side_effect = OSError
+            for code, reason in [(2, 'io'), (0, 'invalid')]:
+                launch.reset_mock()
+                proc.returncode = code
+                with self.assertRaises((h.Failure, OSError)) as raised:
+                    h.lookups([], '/resolver', b'fixture')
+                error = detail(raised.exception)
+                self.assertEqual((error.operation, error.reason), ('lookup-absent', reason))
+                launch.assert_called_once()
 
 
 if __name__ == '__main__':
