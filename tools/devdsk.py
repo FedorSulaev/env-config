@@ -223,7 +223,7 @@ def snapshot(src, graph, target='DevDsk'):
     require(target in TARGET_FILES, 'unsupported target')
     paths = tracked()
     names = {'flake.nix', 'modules/flake-compat.nix', 'modules/shared/lib.nix',
-             'tests/synthetic/devdsk.nix', *map(str, FILES), *TARGET_FILES[target]}
+             'tests/synthetic/evaluate.nix', *map(str, FILES), *TARGET_FILES[target]}
     require(names.issubset(paths) and len(paths) == len(set(paths)), 'incomplete or ambiguous index')
     if target != 'iso':
         names.update(p for p in paths if p.startswith('hosts/common/home-manager/')
@@ -252,7 +252,7 @@ def snapshot(src, graph, target='DevDsk'):
 EXPR = '''
   { path, narHash, target, negative }:
   let src = builtins.fetchTree { type = "path"; inherit path narHash; };
-  in import (src + "/tests/synthetic/devdsk.nix") target negative
+  in import (src + "/tests/synthetic/evaluate.nix") target negative
 '''
 
 
