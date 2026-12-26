@@ -27,13 +27,13 @@ nginx.enable
 && !nginx.recommendedProxySettings
 && hosts."_".default
 && hosts."_".locations."/".return == "444"
-&& proxy "budget" "127.0.0.1:5006" true ''
+&& proxy "budget" "127.0.0.1:18081" true ''
   proxy_set_header Host $host;
   proxy_set_header X-Real-IP $remote_addr;
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto https;
 ''
-&& proxy "files" "127.0.0.1:5007" false ''
+&& proxy "files" "127.0.0.1:18082" false ''
   proxy_http_version 1.1;
   proxy_set_header Connection "";
 
@@ -64,8 +64,8 @@ nginx.enable
 ''
 && virtualisation.podman.defaultNetwork.settings.dns_enabled
 && virtualisation.oci-containers.backend == "podman"
-&& actualBudget.ports == [ "127.0.0.1:5006:5006" ]
-&& nextcloud.ports == [ "127.0.0.1:5007:80" ]
+&& actualBudget.ports == [ "127.0.0.1:18081:5006" ]
+&& nextcloud.ports == [ "127.0.0.1:18082:80" ]
 && (nextcloud-db.ports or [ ]) == [ ]
 && (nextcloud-redis.ports or [ ]) == [ ]
 && environment.POSTGRES_HOST == "nextcloud-db"

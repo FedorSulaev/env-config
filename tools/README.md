@@ -276,10 +276,12 @@ for `breezora`, `x86_64-linux` otherwise).
   Run `./tools/run python3 -I -B tools/test_devdsk.py -k stonebark` for local
   declaration and mutation tests without a prepared store.
 
-  Actual Budget and Nextcloud keep their public HTTPS names. Nginx and Podman
-  share explicit IPv4 loopback endpoints (`127.0.0.1:5006` and `127.0.0.1:5007`);
-  the two DNS `target` fields no longer select upstreams. Hermes still uses its
-  configured target. Loopback does not isolate local processes. These checks
+  Actual Budget and Nextcloud keep their public HTTPS names. Each service's
+  private `networking.dns.riverfall` target supplies both the Nginx upstream
+  and the host side of the Podman mapping. Use distinct `127.0.0.1:PORT`
+  targets (decimal ports 1–65535 without leading zeros). Container ports stay
+  fixed by the images. Tests use synthetic targets and vary both host ports.
+  Hermes keeps its own target. Loopback does not isolate local processes. These checks
   do not prove network reachability, trusted-proxy behavior or runtime isolation.
   Before rollout, confirm no direct clients and plan for container restarts.
   After authorized activation, verify both HTTPS clients, the Hermes restriction
@@ -287,7 +289,7 @@ for `breezora`, `x86_64-linux` otherwise).
   Roll back Nginx and both mappings together; reverting restores broader binds.
 - `stonebark-hosts` selects `nixosConfigurations.stonebark.config.environment.etc.hosts.source`.
   For `test-node`, `networking.extraHosts` must map `budget`, `files` and `agent`
-  under `example.invalid` to `192.0.2.10`. Expecting the budget backend address
+  under `example.invalid` to `192.0.2.10`. Expecting the wrong address `192.0.2.21`
   instead must fail with the exact mismatch. Only this record adds `output`
   (hosts), `stdenvNoCC` and `getent` (Stonebark packages). These are expected
   store paths, not realized files. No hosts file is installed or queried.

@@ -6,9 +6,19 @@
   ...
 }:
 let
-  # Nginx and Podman must agree on the host address and address family.
-  actualBackend = "127.0.0.1:5006";
-  nextcloudBackend = "127.0.0.1:5007";
+  inherit (config.hostSpec.networking.dns) riverfall;
+  # A bare port in a Podman publication would bind all host interfaces.
+  loopbackTarget =
+    target:
+    let
+      port = builtins.match "127[.]0[.]0[.]1:([1-9][0-9]{0,4})" target;
+    in
+    if port != null && builtins.fromJSON (builtins.head port) <= 65535 then
+      target
+    else
+      throw "Stonebark: expected an IPv4 loopback endpoint with a valid TCP port";
+  actualBackend = loopbackTarget riverfall.actual.target;
+  nextcloudBackend = loopbackTarget riverfall.nextcloud.target;
 in
 {
   imports = [

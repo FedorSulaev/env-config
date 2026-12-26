@@ -342,11 +342,12 @@ class DevDsk(unittest.TestCase):
           let
             services = import <src/tests/synthetic/stonebark-services.nix>;
             inputs = (import <src/tests/synthetic/with-input.nix>) {} (i: i);
-            stone = import <src/hosts/stonebark/stonebark.nix> {
-              config.hostSpec.networking = inputs.env-secrets.networking;
+            module = networking: import <src/hosts/stonebark/stonebark.nix> {
+              config.hostSpec.networking = networking;
               inherit inputs;
               lib = {}; pkgs = {};
             };
+            stone = module inputs.env-secrets.networking;
             v = stone.virtualisation;
             inherit (stone.services) nginx;
             hosts = nginx.virtualHosts;
@@ -377,9 +378,9 @@ class DevDsk(unittest.TestCase):
             app = change "nextcloud";
           in
           assert check v;
-          assert !(change "actualBudget" { ports = [ "5006:5006" ]; });
-          assert !(app { ports = [ "5007:80" ]; });
-          assert !(app { ports = nextcloud.ports ++ [ "[::]:5007:80" ]; });
+          assert !(change "actualBudget" { ports = [ "18081:5006" ]; });
+          assert !(app { ports = [ "18082:80" ]; });
+          assert !(app { ports = nextcloud.ports ++ [ "[::]:18082:80" ]; });
           assert !(change "nextcloud-db" { ports = [ "5432:5432" ]; });
           assert !(change "nextcloud-redis" { ports = [ "6379:6379" ]; });
           assert !(app { dependsOn = [ "nextcloud-db" ]; });
@@ -388,6 +389,33 @@ class DevDsk(unittest.TestCase):
           assert !(app { environment = nextcloud.environment // { REDIS_HOST = "wrong"; }; });
           assert !(app { environment = nextcloud.environment // { POSTGRES_DB = "wrong"; }; });
           assert !(check (v // { podman.defaultNetwork.settings.dns_enabled = false; }));
+          true
+        ''')
+
+    def test_stonebark_targets(self):
+        self.check_stonebark('''
+          let
+            inherit (inputs.env-secrets.networking.dns) riverfall;
+            targets = actual: nextcloud: module {
+              dns.riverfall = riverfall // {
+                actual = riverfall.actual // { target = actual; };
+                nextcloud = riverfall.nextcloud // { target = nextcloud; };
+              };
+            };
+            changed = targets "127.0.0.1:19001" "127.0.0.1:19002";
+            inherit (changed.services.nginx) virtualHosts;
+            inherit (changed.virtualisation.oci-containers) containers;
+            rejected = value: !(builtins.tryEval (builtins.deepSeq value true)).success;
+            unsafe = [ "0.0.0.0:18081" "18081" "127.0.0.1:0" "127.0.0.1:65536" "127.0.0.1:18081/udp" ];
+          in
+          assert virtualHosts."budget.example.invalid".locations."/".proxyPass == "http://127.0.0.1:19001";
+          assert virtualHosts."files.example.invalid".locations."/".proxyPass == "http://127.0.0.1:19002";
+          assert containers.actualBudget.ports == [ "127.0.0.1:19001:5006" ];
+          assert containers.nextcloud.ports == [ "127.0.0.1:19002:80" ];
+          assert builtins.all (bad:
+            rejected (targets bad riverfall.nextcloud.target).virtualisation.oci-containers.containers.actualBudget.ports
+            && rejected (targets riverfall.actual.target bad).virtualisation.oci-containers.containers.nextcloud.ports
+          ) unsafe;
           true
         ''')
 
@@ -406,12 +434,10 @@ class DevDsk(unittest.TestCase):
             };
           in
           assert services nginx v;
-          assert hosts."budget.example.invalid".locations."/".proxyPass == "http://127.0.0.1:5006";
-          assert hosts."files.example.invalid".locations."/".proxyPass == "http://127.0.0.1:5007";
           assert !(change files { forceSSL = false; });
           assert !(change budget { enableACME = false; });
           assert !(location budget { proxyWebsockets = false; });
-          assert !(location files { proxyPass = "http://127.0.0.1:5006"; });
+          assert !(location files { proxyPass = "http://127.0.0.1:18081"; });
           assert !(replace budget "X-Forwarded-Proto https" "X-Forwarded-Proto http");
           assert !(replace files "X-Forwarded-Host" "X-Wrong-Host");
           assert !(replace agent "deny all;" "");
