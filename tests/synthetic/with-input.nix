@@ -14,9 +14,9 @@ let
     ;
   isoModule = ../../hosts + "/${iso.hostName}/users/${iso.username}.nix";
   sopsFile = "${toString fixture}/sops/${stonebark.hostName}.enc.yaml";
-  endpoint = name: octet: {
+  endpoint = name: target: {
     domain = "${name}.example.invalid";
-    target = "192.0.2.${octet}:8080";
+    inherit target;
   };
   profile = {
     title = "Fixture";
@@ -75,9 +75,9 @@ assert require (
     dns = {
       email = "nobody@example.invalid";
       riverfall = {
-        actual = endpoint "budget" "21";
-        nextcloud = endpoint "files" "22";
-        hermes = endpoint "agent" "23";
+        actual = endpoint "budget" "127.0.0.1:18081";
+        nextcloud = endpoint "files" "127.0.0.1:18082";
+        hermes = endpoint "agent" "192.0.2.23:8080";
       };
     };
   }

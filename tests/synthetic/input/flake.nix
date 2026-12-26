@@ -43,11 +43,11 @@
           riverfall = {
             actual = {
               domain = "budget.example.invalid";
-              target = "192.0.2.21:8080";
+              target = "127.0.0.1:18081";
             };
             nextcloud = {
               domain = "files.example.invalid";
-              target = "192.0.2.22:8080";
+              target = "127.0.0.1:18082";
             };
             hermes = {
               domain = "agent.example.invalid";

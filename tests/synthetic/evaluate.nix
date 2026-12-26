@@ -147,8 +147,8 @@ assert builtins.elem target [
       && stone.services.hermes-agent.enable
       && stone.virtualisation.podman.enable
       && (
-        (import ./stonebark-services.nix) stone.virtualisation
-        || throw "stonebark: inconsistent Nextcloud backend declarations"
+        (import ./stonebark-services.nix) stone.services.nginx stone.virtualisation
+        || throw "stonebark: inconsistent ingress or backend declarations"
       )
       && (
         tls == !negative

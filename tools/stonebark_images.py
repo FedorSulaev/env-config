@@ -26,8 +26,8 @@ import sys
 
 
 PLATFORM = 'linux/amd64'
-# Reviewed virtualisation.oci-containers.containers at d7583be9.
-MODULE_SHA256 = '9d2c23c662dfa04d168275a03e89b91b77a71e04b06251ba5d96dcbb990d288b'
+# Recheck all four container image declarations before refreshing this module hash.
+MODULE_SHA256 = '4d4871c6c1e242361a3c16783a6cec65bd86201c0fb96a996d5d45119bbb74f6'
 DECLARED = {
     'actualBudget': 'docker.io/actualbudget/actual-server:26.12.0-alpine',
     'nextcloud-db': 'docker.io/library/postgres:17-alpine',

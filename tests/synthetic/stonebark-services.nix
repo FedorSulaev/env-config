@@ -1,10 +1,71 @@
 # Check declared wiring, not whether the backends are reachable or ready.
-virtualisation:
+nginx: virtualisation:
 let
-  inherit (virtualisation.oci-containers.containers) nextcloud nextcloud-db nextcloud-redis;
+  inherit (virtualisation.oci-containers.containers)
+    actualBudget
+    nextcloud
+    nextcloud-db
+    nextcloud-redis
+    ;
   inherit (nextcloud) environment dependsOn;
+  hosts = nginx.virtualHosts;
+  proxy =
+    name: upstream: websockets: directives:
+    let
+      host = hosts."${name}.example.invalid";
+      root = host.locations."/";
+    in
+    host.forceSSL
+    && host.enableACME
+    && root.proxyPass == "http://${upstream}"
+    && root.proxyWebsockets == websockets
+    # Match the entire block: a preceding allow can defeat a trailing deny.
+    && root.extraConfig == directives;
 in
-virtualisation.podman.defaultNetwork.settings.dns_enabled
+nginx.enable
+&& nginx.recommendedTlsSettings
+&& !nginx.recommendedProxySettings
+&& hosts."_".default
+&& hosts."_".locations."/".return == "444"
+&& proxy "budget" "127.0.0.1:18081" true ''
+  proxy_set_header Host $host;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto https;
+''
+&& proxy "files" "127.0.0.1:18082" false ''
+  proxy_http_version 1.1;
+  proxy_set_header Connection "";
+
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-Host $host;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header X-Forwarded-Port 443;
+
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+''
+&& proxy "agent" "192.0.2.23:8080" true ''
+  proxy_set_header Host $host;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_set_header X-Forwarded-Host $host;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header X-Forwarded-Port 443;
+
+  proxy_read_timeout 3600s;
+  proxy_send_timeout 3600s;
+  proxy_buffering off;
+
+  allow 127.0.0.1;
+  allow ::1;
+  allow 192.168.0.0/24;
+  deny all;
+''
+&& virtualisation.podman.defaultNetwork.settings.dns_enabled
+&& virtualisation.oci-containers.backend == "podman"
+&& actualBudget.ports == [ "127.0.0.1:18081:5006" ]
+&& nextcloud.ports == [ "127.0.0.1:18082:80" ]
 && (nextcloud-db.ports or [ ]) == [ ]
 && (nextcloud-redis.ports or [ ]) == [ ]
 && environment.POSTGRES_HOST == "nextcloud-db"
