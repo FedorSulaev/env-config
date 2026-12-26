@@ -83,7 +83,29 @@ let
 
   namedProfiles = lib.filterAttrs (name: _: name != "default") profiles;
 
-  defaultConfig = lib.recursiveUpdate (mkProfileConfig defaultProfile) gatewaySettings;
+  defaultSettings = mkProfileConfig defaultProfile;
+
+  # Check each deny list before list replacement can hide a restriction.
+  noKanban =
+    names:
+    builtins.isList names && lib.all (name: builtins.isString name && lib.trim name != "kanban") names;
+  canDefaultCron =
+    !(defaultSettings ? toolsets)
+    && lib.all noKanban [
+      (common.agent.disabled_toolsets or [ ])
+      (defaultProfile.disabledTools or [ ])
+      (defaultProfile.settings.agent.disabled_toolsets or [ ])
+    ];
+
+  # Leave legacy policy alone. Merge below any saved cron list, even an empty one.
+  cronDefaults = lib.optionalAttrs canDefaultCron {
+    platform_toolsets.cron = [
+      "hermes-cron"
+      "kanban"
+    ];
+  };
+
+  defaultConfig = lib.recursiveUpdate (lib.recursiveUpdate cronDefaults defaultSettings) gatewaySettings;
 
   # Every named profile lives under HERMES_HOME/profiles/.
   profileFiles = lib.foldl' lib.recursiveUpdate { } (
