@@ -145,6 +145,10 @@ assert builtins.elem target [
       stone.hostSpec.hostName == "test-node"
       && stone.services.nginx.enable
       && stone.services.hermes-agent.enable
+      && (
+        (import ./stonebark-hermes.nix) checked.nixpkgs.lib checked.env-secrets.hermes
+        || throw "stonebark: unexpected Hermes plugin or profile policy"
+      )
       && stone.virtualisation.podman.enable
       && (
         (import ./stonebark-services.nix) stone.services.nginx stone.virtualisation

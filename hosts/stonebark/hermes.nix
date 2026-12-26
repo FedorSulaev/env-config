@@ -49,14 +49,23 @@ let
   # Generate each profile's complete configuration.
   mkProfileConfig =
     profile:
-    lib.recursiveUpdate (lib.recursiveUpdate common {
-      agent.disabled_toolsets = profile.disabledTools or [ ];
+    let
+      settings = lib.recursiveUpdate (lib.recursiveUpdate common {
+        agent.disabled_toolsets = profile.disabledTools or [ ];
 
-      platform_toolsets = {
-        cli = profile.tools;
-        telegram = profile.tools;
+        platform_toolsets = {
+          cli = profile.tools;
+          telegram = profile.tools;
+        };
+      }) (profile.settings or { });
+    in
+    # Keep update notices, but require manual review even for official plugins.
+    settings
+    // {
+      plugins = (settings.plugins or { }) // {
+        auto_apply = false;
       };
-    }) (profile.settings or { });
+    };
 
   # Combine the role definition and common organizational policy.
   mkSoul = profile: builtins.readFile profile.soul + "\n\n---\n\n" + policy;
