@@ -469,7 +469,7 @@ in
     oci-containers.backend = "podman";
     oci-containers.containers = {
       actualBudget = {
-        image = "docker.io/actualbudget/actual-server:26.12.0-alpine";
+        image = "docker.io/actualbudget/actual-server@sha256:85fa37b0cd2f5730ad2554210557f31fc650463c415c7bf95303944ed711f7bb";
         autoStart = true;
         environment = {
           # Environment variables for the Actual Server
@@ -488,7 +488,7 @@ in
       };
 
       nextcloud-db = {
-        image = "docker.io/library/postgres:17-alpine";
+        image = "docker.io/library/postgres@sha256:5a6fcbc5d93831991d2386fa634509b3c49a1ac5ffb70c13c2322840f821d7e7";
         autoStart = true;
         environment = {
           POSTGRES_DB = "nextcloud";
@@ -500,7 +500,7 @@ in
       };
 
       nextcloud-redis = {
-        image = "docker.io/library/redis:7-alpine";
+        image = "docker.io/library/redis@sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7";
         autoStart = true;
         cmd = [
           "redis-server"
@@ -512,7 +512,7 @@ in
       };
 
       nextcloud = {
-        image = "docker.io/library/nextcloud:35";
+        image = "docker.io/library/nextcloud@sha256:74c22796c8ff5537dd564394b47951cb90e4aa5e0f11467d062c539bb036bc35";
         autoStart = true;
         dependsOn = [
           "nextcloud-db"
