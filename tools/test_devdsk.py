@@ -321,7 +321,7 @@ class DevDsk(unittest.TestCase):
                 'hosts/stonebark/stonebark.nix', 'hosts/stonebark/stonebark-home.nix',
                 'hosts/stonebark/hermes.nix', 'hosts/stonebark/hardware-configuration.nix',
                 'hosts/stonebark/libvirt/pools.nix',
-                'tests/synthetic/stonebark-services.nix',
+                'tests/synthetic/stonebark-services.nix', 'tests/synthetic/stonebark-hermes.nix',
             })
             self.assertNotIn(b'inputs =', (stone / 'flake.nix').read_bytes())
             self.assertFalse(list(stone.rglob('*.lock')) + list(stone.rglob('*.pub')))

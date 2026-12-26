@@ -15,8 +15,8 @@ from m1_common import Failure, emit, preserve, regular, require, run_process, st
 KEYS = ('nixpkgs_4 flake-parts nixpkgs-lib home-manager_2 nix-darwin disko NixVirt '
         'hardware sops-nix hermes-agent flake-parts_2 home-manager nixpkgs_3 '
         'pyproject-build-systems pyproject-nix uv2nix').split()
-LOCK = '65af1671e660b993b55ba8f8a577fb7586b199d3594f2f6555744cfc0c78c612'
-GRAPH = 'acf344eb2e7fdd840886fd6cb590b71787cccbbebcab022efaae2b7f9b0c69db'
+LOCK = '874bee058aa812eea145348a3a9ee062828ab9f858d18acce2eb0ec3a1fe85d4'
+GRAPH = 'a26fe0783b414e312c90ebbbc02c9037753b4595fee42485518cdc86a7204e01'
 
 
 def fixed_path(tool, home, nar):

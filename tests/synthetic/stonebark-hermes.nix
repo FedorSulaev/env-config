@@ -1,0 +1,44 @@
+# Inspect the values passed to the YAML writer, without reading a derivation.
+lib: fixture:
+let
+  render =
+    hermes:
+    (import ../../hosts/stonebark/hermes.nix {
+      inherit lib;
+      inputs.env-secrets = { inherit hermes; };
+      config.hostSpec.networking.dns.riverfall.hermes.domain = "agent.example.invalid";
+      pkgs.formats.yaml = _: { generate = _: settings: settings; };
+    }).services.hermes-agent;
+  check =
+    hermes: expected:
+    let
+      service = render hermes;
+      primary = service.configFile;
+      named = service.hermesHomeFiles."profiles/sample/config.yaml";
+    in
+    primary.plugins == expected
+    && named.plugins == expected
+    &&
+      primary.platform_toolsets == {
+        cli = [ ];
+        telegram = [ ];
+      }
+    && named.platform_toolsets == primary.platform_toolsets
+    && primary.agent.disabled_toolsets == [ ]
+    && named.agent.disabled_toolsets == [ "fixture-disabled" ]
+    && named.agent.max_turns == 2
+    && primary.gateway.multiplex_profiles
+    && primary.webapp.host == "127.0.0.1";
+  conflicting = lib.recursiveUpdate fixture {
+    common.plugins = {
+      auto_apply = true;
+      auto_update_check_hours = 48;
+    };
+    profiles.sample.settings.plugins.auto_apply = true;
+  };
+in
+check fixture { auto_apply = false; }
+&& check conflicting {
+  auto_apply = false;
+  auto_update_check_hours = 48;
+}

@@ -209,6 +209,35 @@ use a blanket update or resolve private inputs. Compare old/new pinned tests,
 require independent review and all three PR checks, and document native build
 gaps. Revert the coupled change as a unit. Merge and activation stay manual.
 
+## Review a Stonebark Hermes upgrade
+
+Keep Hermes outside the weekly platform update. Verify the release commit and
+source hash, review the lock graph and test both packages in isolation. Check
+the upstream revision, not just the Nix package version (which can be `0.0.0`).
+Merging a pin is not permission to activate it.
+
+- The generated default and named profiles set `plugins.auto_apply: false`.
+  This stops scheduled application, not update checks or manual installs. For
+  each proposed plugin update, review the exact revision, code, hooks, new
+  dependencies and capability changes with the owner before applying it.
+  Avoid bulk updates: even an active official plugin may not prompt again.
+  Review gateway hooks separately. Capability consent is not isolation.
+- Before promotion, compare effective tools, grants and unattended denials per
+  profile. Check Webapp authentication and proxy restrictions, scheduled jobs
+  and delegation in isolation. Use one-time approvals; on managed installs an
+  Always grant can outlive a failed save within the running process. Verify
+  each existing profile has writable `cron`, `sessions`, `logs` and `memories`
+  directories. Do not assume a fresh named profile is already initialized.
+- For a separately authorized rollout, retain the previous generation. Pause
+  dispatch, drain workers and stop writers before taking a protected, tested
+  snapshot of all profile and shared state, including configuration, plugins,
+  queues and SQLite databases with their sidecars. Keep dispatch paused until
+  the checks above pass on the new generation.
+- On failure, stop writers, preserve the failed state and restore the matching
+  generation **and** pre-upgrade snapshot before starting the old code. Check
+  database integrity, access and plugin policy again; reconcile queued work
+  and external effects before resuming to avoid duplicate actions.
+
 ## Prepare a disposable public store (Linux)
 
 Apply the lock check and trust requirements above **before either command**.
