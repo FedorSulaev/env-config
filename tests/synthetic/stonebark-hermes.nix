@@ -19,30 +19,34 @@ let
     primary.plugins == expected
     && named.plugins == expected
     &&
-      named.platform_toolsets == {
+      primary.platform_toolsets == {
         cli = [ ];
         telegram = [ ];
       }
-    &&
-      primary.platform_toolsets == named.platform_toolsets
-      // {
-        cron = [
-          "hermes-cron"
-          "kanban"
-        ];
-      }
+    && named.platform_toolsets == primary.platform_toolsets
     && primary.agent.disabled_toolsets == [ ]
     && named.agent.disabled_toolsets == [ "fixture-disabled" ]
     && named.agent.max_turns == 2
     && primary.gateway.multiplex_profiles
     && primary.webapp.host == "127.0.0.1";
-  cronFor =
-    overrides:
-    (render (lib.recursiveUpdate fixture overrides)).configFile.platform_toolsets.cron or null;
-  restricted = [
-    "file"
-    "no_mcp"
-  ];
+  scheduled = render (
+    lib.recursiveUpdate fixture {
+      common.platform_toolsets.cron = [ "web" ];
+      profiles = {
+        default = {
+          tools = [ "file" ];
+          settings.platform_toolsets.cron = [ "skills" ];
+        };
+        sample.tools = [ "memory" ];
+      };
+    }
+  );
+  cleared = render (
+    lib.recursiveUpdate fixture {
+      common.platform_toolsets.cron = [ "web" ];
+      profiles.sample.settings.platform_toolsets.cron = [ ];
+    }
+  );
   conflicting = lib.recursiveUpdate fixture {
     common.plugins = {
       auto_apply = true;
@@ -52,23 +56,20 @@ let
   };
 in
 check fixture { auto_apply = false; }
-&& cronFor { common.platform_toolsets.cron = restricted; } == restricted
 &&
-  cronFor {
-    common.platform_toolsets.cron = restricted;
-    profiles.default.settings.platform_toolsets.cron = [ ];
-  } == [ ]
-&& cronFor { common.toolsets = [ "kanban" ]; } == null
+  scheduled.configFile.platform_toolsets == {
+    cli = [ "file" ];
+    telegram = [ "file" ];
+    cron = [ "skills" ];
+  }
 &&
-  cronFor {
-    common.toolsets = [
-      "x_search"
-      "no_mcp"
-    ];
-  } == null
-&& cronFor { profiles.default.settings.agent.disabled_toolsets = [ " kanban " ]; } == null
-&& cronFor { profiles.default.disabledTools = [ "kanban" ]; } == null
-&& cronFor { common.agent.disabled_toolsets = [ "kanban" ]; } == null
+  scheduled.hermesHomeFiles."profiles/sample/config.yaml".platform_toolsets == {
+    cli = [ "memory" ];
+    telegram = [ "memory" ];
+    cron = [ "web" ];
+  }
+&& cleared.configFile.platform_toolsets.cron == [ "web" ]
+&& cleared.hermesHomeFiles."profiles/sample/config.yaml".platform_toolsets.cron == [ ]
 && check conflicting {
   auto_apply = false;
   auto_update_check_hours = 48;
