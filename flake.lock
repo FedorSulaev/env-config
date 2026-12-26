@@ -44,11 +44,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1797101694,
-        "narHash": "sha256-n2HvosrxYwVIgDUqob9EBec3ihS0eKx4ZSLVv/lvBn4=",
+        "lastModified": 1798287182,
+        "narHash": "sha256-u2uKHyaY3gn+2tijEncaAdjdgMaKztnNud4VXYCgzv0=",
         "ref": "refs/heads/main",
-        "rev": "725a612eb7d5d1bc50e9670c8992c50c3ab6aaea",
-        "revCount": 77,
+        "rev": "79c97de6ba20a2c3400f744208b1c257c1913f8e",
+        "revCount": 78,
         "type": "git",
         "url": "ssh://git@github.com-env-secrets/FedorSulaev/env-secrets.git"
       },
