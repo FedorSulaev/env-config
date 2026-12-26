@@ -8,10 +8,10 @@ import unittest
 
 
 DECLARED = {
-    'actualBudget': 'docker.io/actualbudget/actual-server:26.12.0-alpine',
-    'nextcloud-db': 'docker.io/library/postgres:17-alpine',
-    'nextcloud-redis': 'docker.io/library/redis:7-alpine',
-    'nextcloud': 'docker.io/library/nextcloud:35',
+    'actualBudget': 'docker.io/actualbudget/actual-server@sha256:85fa37b0cd2f5730ad2554210557f31fc650463c415c7bf95303944ed711f7bb',
+    'nextcloud-db': 'docker.io/library/postgres@sha256:5a6fcbc5d93831991d2386fa634509b3c49a1ac5ffb70c13c2322840f821d7e7',
+    'nextcloud-redis': 'docker.io/library/redis@sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7',
+    'nextcloud': 'docker.io/library/nextcloud@sha256:74c22796c8ff5537dd564394b47951cb90e4aa5e0f11467d062c539bb036bc35',
 }
 
 
@@ -21,10 +21,9 @@ def digest(n):
 
 def records():
     rows = {}
-    for i, (name, tag) in enumerate(DECLARED.items(), 1):
-        ref = tag.split(':')[0] + '@' + digest(i)
+    for i, (name, ref) in enumerate(DECLARED.items(), 1):
         image = dict(platform='linux/amd64', manifest=ref, index=digest(i+10), config=digest(i+20))
-        rows[name] = dict(declared=tag, image_id=image['config'], current=image, candidate=image.copy(),
+        rows[name] = dict(declared=ref, image_id=image['config'], current=image, candidate=image.copy(),
                           rollback=dict(manifest=ref, independently_available=True))
     return rows
 
@@ -72,7 +71,7 @@ class Images(unittest.TestCase):
             ('candidate.config', digest(100)), ('current.config', digest(100)),
             ('candidate.manifest', ref + digest(100)),  # unchanged index
             ('candidate.manifest', ref + old['index']), ('current.manifest', ref + old['config']),
-            ('candidate.manifest', DECLARED['nextcloud']),
+            ('candidate.manifest', 'docker.io/library/nextcloud:35'),
             ('candidate.manifest', 'docker.io/library/redis@' + digest(4)),
             ('rollback.manifest', ref + digest(100)), ('rollback.independently_available', 1),
             ('rollback.independently_available', False), ('rollback', None), ('extra', True),
@@ -131,14 +130,25 @@ class Images(unittest.TestCase):
                     target.write_text(changed)
                     self.check(data, 2, root)
 
+    def test_current_must_match_pin(self):
+        rows = records()
+        row = rows['nextcloud']
+        for field in ('current', 'candidate', 'rollback'):
+            row[field]['manifest'] = 'docker.io/library/nextcloud@' + digest(50)
+        self.assertIn('invalid', self.check(json.dumps(rows))['services']['nextcloud']['status'])
+
     def test_declaration_drift(self):
         source = Path('hosts/stonebark/stonebark.nix')
+        text = source.read_text()
+        for name, ref in DECLARED.items():
+            self.assertIn(f'{name} = {{\n        image = "{ref}";', text)
+        pin = DECLARED['nextcloud']
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / source
             target.parent.mkdir(parents=True)
-            target.write_text(source.read_text().replace('nextcloud:35', 'nextcloud:36'))
+            target.write_text(text.replace(pin, 'docker.io/library/nextcloud:35'))
             self.check(json.dumps(records()), 2, root)
-            target.write_text(source.read_text().replace('nextcloud:35";', 'nextcloud:35"; image = "other";'))
+            target.write_text(text.replace(pin, pin + '"; image = "other'))
             self.check(json.dumps(records()), 2, root)
 
 

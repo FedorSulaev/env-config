@@ -8,7 +8,8 @@
 No arguments: all evidence missing. '-' reads one synthetic JSON object keyed
 by service (see records() in the test). Each reported index selects one
 linux/amd64 repository@manifest, which points to a config. The old image ID
-must match that config. Rollback means independent availability of that old
+must match that config and the current manifest must match the declared pin.
+Rollback means independent availability of that old
 manifest and its contents, not a local cache or a fresh tag lookup.
 
 Exit 0 only for four consistent direct platform pins (index changes alone
@@ -27,12 +28,12 @@ import sys
 
 PLATFORM = 'linux/amd64'
 # Recheck all four container image declarations before refreshing this module hash.
-MODULE_SHA256 = '4d4871c6c1e242361a3c16783a6cec65bd86201c0fb96a996d5d45119bbb74f6'
+MODULE_SHA256 = '4d5578ce2efb718f453b1963d8e59f54992d4e577abcb6a7998fc4eef1bbde52'
 DECLARED = {
-    'actualBudget': 'docker.io/actualbudget/actual-server:26.12.0-alpine',
-    'nextcloud-db': 'docker.io/library/postgres:17-alpine',
-    'nextcloud-redis': 'docker.io/library/redis:7-alpine',
-    'nextcloud': 'docker.io/library/nextcloud:35',
+    'actualBudget': 'docker.io/actualbudget/actual-server@sha256:85fa37b0cd2f5730ad2554210557f31fc650463c415c7bf95303944ed711f7bb',
+    'nextcloud-db': 'docker.io/library/postgres@sha256:5a6fcbc5d93831991d2386fa634509b3c49a1ac5ffb70c13c2322840f821d7e7',
+    'nextcloud-redis': 'docker.io/library/redis@sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7',
+    'nextcloud': 'docker.io/library/nextcloud@sha256:74c22796c8ff5537dd564394b47951cb90e4aa5e0f11467d062c539bb036bc35',
 }
 
 
@@ -62,12 +63,12 @@ def fields(obj, names, prefix=''):
         raise ValueError('invalid extra fields')
 
 
-def classify(record, tag):
+def classify(record, pin):
     bindings = {}
     fields(record, 'declared image_id current candidate rollback')
-    if record['declared'] != tag:
+    if record['declared'] != pin:
         raise ValueError('invalid declaration')
-    repo = tag.split(':')[0]
+    repo = pin.split('@')[0]
     for side in ('current', 'candidate'):
         image = record[side]
         fields(image, 'platform index manifest config', side + '.')
@@ -86,6 +87,8 @@ def classify(record, tag):
                 raise ValueError('invalid conflicting digest')
             child = digest
     old = record['current']
+    if old['manifest'] != pin:
+        raise ValueError('invalid current.manifest')
     if record['image_id'] != old['config']:
         raise ValueError('invalid image_id')
     rollback = record['rollback']
@@ -103,9 +106,9 @@ def main():
     evidence = json.load(sys.stdin, object_pairs_hook=unique) if len(sys.argv) > 1 else {}
     if not isinstance(evidence, dict) or evidence.keys() - DECLARED.keys():
         raise ValueError
-    rows = {name: dict(declared=tag, platform=PLATFORM, status='missing evidence',
+    rows = {name: dict(declared=pin, platform=PLATFORM, status='missing evidence',
                        image_id=None, current=None, candidate=None, rollback=None)
-            for name, tag in DECLARED.items()}
+            for name, pin in DECLARED.items()}
     seen = set()
     for name, record in evidence.items():
         row = rows[name]
