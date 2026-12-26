@@ -268,10 +268,23 @@ for `breezora`, `x86_64-linux` otherwise).
 - `stonebark` forces `nixosConfigurations.stonebark.config.system.build.toplevel`
   for `test-node` with Nginx, Hermes and Podman enabled. It checks Podman DNS,
   Nextcloud's PostgreSQL and Redis host names and startup dependencies, a matching
-  database name and empty backend `ports` lists. These are configuration checks,
-  not proof of network isolation or runtime readiness. It requires `forceSSL`
+  database name and empty database and Redis `ports` lists. It requires `forceSSL`
   on `budget.example.invalid`, then checks that expecting `false` fails for
   exactly that reason. Neither control changes the host configuration.
+  The ingress check covers TLS, ACME, the default rejection, WebSockets and
+  exact root-location directives (including the Hermes allowlist and final deny).
+  Run `./tools/run python3 -I -B tools/test_devdsk.py -k stonebark` for local
+  declaration and mutation tests without a prepared store.
+
+  Actual Budget and Nextcloud keep their public HTTPS names. Nginx and Podman
+  share explicit IPv4 loopback endpoints (`127.0.0.1:5006` and `127.0.0.1:5007`);
+  the two DNS `target` fields no longer select upstreams. Hermes still uses its
+  configured target. Loopback does not isolate local processes. These checks
+  do not prove network reachability, trusted-proxy behavior or runtime isolation.
+  Before rollout, confirm no direct clients and plan for container restarts.
+  After authorized activation, verify both HTTPS clients, the Hermes restriction
+  and that neither backend port is reachable off-host over IPv4 or IPv6.
+  Roll back Nginx and both mappings together; reverting restores broader binds.
 - `stonebark-hosts` selects `nixosConfigurations.stonebark.config.environment.etc.hosts.source`.
   For `test-node`, `networking.extraHosts` must map `budget`, `files` and `agent`
   under `example.invalid` to `192.0.2.10`. Expecting the budget backend address

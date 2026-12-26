@@ -336,34 +336,22 @@ class DevDsk(unittest.TestCase):
                             self.assertRaises(d.Failure):
                         d.snapshot(Path(tmp) / 'missing', b'{}', target)
 
-    def test_stonebark_services(self):
-        # Select only public declarations. Leave private module arguments unavailable.
+    def check_stonebark(self, assertions):
+        # Select only public declarations with the reviewed synthetic network.
         expression = '''
           let
-            check = import <src/tests/synthetic/stonebark-services.nix>;
-            v = (import <src/hosts/stonebark/stonebark.nix> {
-              config = {}; inputs = {}; lib = {}; pkgs = {};
-            }).virtualisation;
-            inherit (v.oci-containers) containers;
-            inherit (containers) nextcloud;
-            change = name: attrs: check (v // {
-              oci-containers = v.oci-containers // {
-                containers = containers // { ${name} = containers.${name} // attrs; };
-              };
-            });
-            app = change "nextcloud";
+            services = import <src/tests/synthetic/stonebark-services.nix>;
+            inputs = (import <src/tests/synthetic/with-input.nix>) {} (i: i);
+            stone = import <src/hosts/stonebark/stonebark.nix> {
+              config.hostSpec.networking = inputs.env-secrets.networking;
+              inherit inputs;
+              lib = {}; pkgs = {};
+            };
+            v = stone.virtualisation;
+            inherit (stone.services) nginx;
+            hosts = nginx.virtualHosts;
           in
-          assert check v;
-          assert !(change "nextcloud-db" { ports = [ "5432:5432" ]; });
-          assert !(change "nextcloud-redis" { ports = [ "6379:6379" ]; });
-          assert !(app { dependsOn = [ "nextcloud-db" ]; });
-          assert !(app { dependsOn = [ "nextcloud-redis" ]; });
-          assert !(app { environment = nextcloud.environment // { POSTGRES_HOST = "wrong"; }; });
-          assert !(app { environment = nextcloud.environment // { REDIS_HOST = "wrong"; }; });
-          assert !(app { environment = nextcloud.environment // { POSTGRES_DB = "wrong"; }; });
-          assert !(check (v // { podman.defaultNetwork.settings.dns_enabled = false; }));
-          true
-        '''
+        ''' + assertions
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:
             src, store, home = (Path(tmp) / name for name in ('source', 'store', 'home'))
             d.snapshot(src, b'{}', 'stonebark')
@@ -374,6 +362,63 @@ class DevDsk(unittest.TestCase):
                                 '--option', 'allow-import-from-derivation', 'false', '--option', 'substituters', '',
                                 '-I', f'src={src}', '--expr', expression, source=src)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'true\n', b''))
+
+    def test_stonebark_services(self):
+        self.check_stonebark('''
+          let
+            check = services nginx;
+            inherit (v.oci-containers) containers;
+            inherit (containers) nextcloud;
+            change = name: attrs: check (v // {
+              oci-containers = v.oci-containers // {
+                containers = containers // { ${name} = containers.${name} // attrs; };
+              };
+            });
+            app = change "nextcloud";
+          in
+          assert check v;
+          assert !(change "actualBudget" { ports = [ "5006:5006" ]; });
+          assert !(app { ports = [ "5007:80" ]; });
+          assert !(app { ports = nextcloud.ports ++ [ "[::]:5007:80" ]; });
+          assert !(change "nextcloud-db" { ports = [ "5432:5432" ]; });
+          assert !(change "nextcloud-redis" { ports = [ "6379:6379" ]; });
+          assert !(app { dependsOn = [ "nextcloud-db" ]; });
+          assert !(app { dependsOn = [ "nextcloud-redis" ]; });
+          assert !(app { environment = nextcloud.environment // { POSTGRES_HOST = "wrong"; }; });
+          assert !(app { environment = nextcloud.environment // { REDIS_HOST = "wrong"; }; });
+          assert !(app { environment = nextcloud.environment // { POSTGRES_DB = "wrong"; }; });
+          assert !(check (v // { podman.defaultNetwork.settings.dns_enabled = false; }));
+          true
+        ''')
+
+    def test_stonebark_ingress(self):
+        self.check_stonebark('''
+          let
+            budget = "budget.example.invalid";
+            files = "files.example.invalid";
+            agent = "agent.example.invalid";
+            change = name: attrs: services (nginx // {
+              virtualHosts = hosts // { ${name} = hosts.${name} // attrs; };
+            }) v;
+            location = name: attrs: change name { locations."/" = hosts.${name}.locations."/" // attrs; };
+            replace = name: old: new: location name {
+              extraConfig = builtins.replaceStrings [ old ] [ new ] hosts.${name}.locations."/".extraConfig;
+            };
+          in
+          assert services nginx v;
+          assert hosts."budget.example.invalid".locations."/".proxyPass == "http://127.0.0.1:5006";
+          assert hosts."files.example.invalid".locations."/".proxyPass == "http://127.0.0.1:5007";
+          assert !(change files { forceSSL = false; });
+          assert !(change budget { enableACME = false; });
+          assert !(location budget { proxyWebsockets = false; });
+          assert !(location files { proxyPass = "http://127.0.0.1:5006"; });
+          assert !(replace budget "X-Forwarded-Proto https" "X-Forwarded-Proto http");
+          assert !(replace files "X-Forwarded-Host" "X-Wrong-Host");
+          assert !(replace agent "deny all;" "");
+          assert !(replace agent "deny all;" "allow all; deny all;");
+          assert !(location "_" { return = "200"; });
+          true
+        ''')
 
     def test_breezora_snapshot(self):
         with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as tmp:

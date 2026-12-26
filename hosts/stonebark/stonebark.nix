@@ -5,6 +5,11 @@
   pkgs,
   ...
 }:
+let
+  # Nginx and Podman must agree on the host address and address family.
+  actualBackend = "127.0.0.1:5006";
+  nextcloudBackend = "127.0.0.1:5007";
+in
 {
   imports = [
     ../../common/utility/host-spec.nix
@@ -108,7 +113,7 @@
           enableACME = true;
           forceSSL = true;
           locations."/" = {
-            proxyPass = "http://${config.hostSpec.networking.dns.riverfall.actual.target}";
+            proxyPass = "http://${actualBackend}";
             proxyWebsockets = true;
             extraConfig = ''
               proxy_set_header Host $host;
@@ -122,7 +127,7 @@
           enableACME = true;
           forceSSL = true;
           locations."/" = {
-            proxyPass = "http://${config.hostSpec.networking.dns.riverfall.nextcloud.target}";
+            proxyPass = "http://${nextcloudBackend}";
             proxyWebsockets = false;
             extraConfig = ''
               proxy_http_version 1.1;
@@ -466,7 +471,7 @@
           # ACTUAL_UPLOAD_SYNC_ENCRYPTED_FILE_SYNC_SIZE_LIMIT_MB = "50";
           # ACTUAL_UPLOAD_FILE_SIZE_LIMIT_MB = "20";
         };
-        ports = [ "5006:5006" ];
+        ports = [ "${actualBackend}:5006" ];
         volumes = [
           "/var/lib/actualbudget:/data"
         ];
@@ -509,7 +514,7 @@
           REDIS_HOST = "nextcloud-redis";
         };
         environmentFiles = [ config.sops.secrets."nextcloud_env".path ];
-        ports = [ "5007:80" ];
+        ports = [ "${nextcloudBackend}:80" ];
         volumes = [
           "/var/lib/nextcloud/html:/var/www/html"
         ];
