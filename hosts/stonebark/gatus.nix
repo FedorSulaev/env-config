@@ -39,6 +39,12 @@ in
         ])
         # Only check the unauthenticated response; do not follow the login redirect.
         (endpoint "Hermes" riverfall.hermes "/" [ "[STATUS] == 302" ])
+        (endpoint "Homebox" riverfall.homebox "/api/v1/status" [
+          "[STATUS] == 200"
+          "[BODY].health == true"
+          "[BODY].demo == false"
+          "[BODY].allowRegistration == false"
+        ])
       ];
     };
   };

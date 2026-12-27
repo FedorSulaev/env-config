@@ -329,11 +329,13 @@ for `breezora`, `x86_64-linux` otherwise).
   Every five minutes Gatus checks the existing HTTPS names through local host
   resolution, not external DNS or WAN reachability. It verifies TLS and flags
   certificates with 14 days or less remaining. It checks Actual's health,
-  Nextcloud's readiness flags and the Hermes 302, not the redirect destination
-  or a signed-in session. Keep using `tools/stonebark_health.py` manually for
+  Nextcloud's readiness flags and the Hermes 302 without following redirects.
+  Homebox must return HTTP 200 at `/api/v1/status` with `health` true and
+  `demo` and `allowRegistration` false. This checks the API and signup policy,
+  not SQLite or an authenticated session. Keep using `tools/stonebark_health.py` manually for
   the stricter redirect check, systemd units and storage. This host cannot
   report its own outage. After an approved switch verify the listener and
-  all three results; investigate failures without weakening TLS or access
+  all four results; investigate failures without weakening TLS or access
   controls. Revert the module change and switch back to remove the dashboard.
 - `stonebark-hosts` selects `nixosConfigurations.stonebark.config.environment.etc.hosts.source`.
   For `test-node`, `networking.extraHosts` must map `budget`, `files`, `agent` and `homebox`
