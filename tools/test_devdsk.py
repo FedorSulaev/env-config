@@ -403,7 +403,10 @@ class DevDsk(unittest.TestCase):
             gatus = monitor network;
             inherit (gatus.settings) endpoints;
             alternate = monitor {
-              dns.riverfall = riverfall // { actual.domain = "alternate.example.invalid"; };
+              dns.riverfall = riverfall // {
+                actual.domain = "alternate.example.invalid";
+                homebox.domain = "inventory.example.invalid";
+              };
             };
           in
           assert gatus.enable && !gatus.openFirewall;
@@ -413,11 +416,18 @@ class DevDsk(unittest.TestCase):
             && !e.client.insecure && !(e ? alerts)
             && builtins.elem "[CERTIFICATE_EXPIRATION] > 336h" e.conditions) endpoints;
           assert map (e: e.url) endpoints == [ "https://budget.example.invalid/health"
-            "https://files.example.invalid/status.php" "https://agent.example.invalid/" ];
+            "https://files.example.invalid/status.php" "https://agent.example.invalid/"
+            "https://homebox.example.invalid/api/v1/status" ];
           assert (builtins.head alternate.settings.endpoints).url == "https://alternate.example.invalid/health";
           assert builtins.elem "[BODY].status == UP" (builtins.head endpoints).conditions;
           assert builtins.elem "[BODY].needsDbUpgrade == false" (builtins.elemAt endpoints 1).conditions;
           assert builtins.elem "[STATUS] == 302" (builtins.elemAt endpoints 2).conditions;
+          assert (builtins.elemAt alternate.settings.endpoints 3).url == "https://inventory.example.invalid/api/v1/status";
+          assert (builtins.elemAt endpoints 3).name == "Homebox";
+          assert (builtins.elemAt endpoints 3).conditions == [
+            "[STATUS] == 200" "[BODY].health == true" "[BODY].demo == false"
+            "[BODY].allowRegistration == false" "[CERTIFICATE_EXPIRATION] > 336h"
+          ];
           true
         ''')
 
