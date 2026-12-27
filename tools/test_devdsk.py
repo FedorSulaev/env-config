@@ -321,6 +321,7 @@ class DevDsk(unittest.TestCase):
                 'hosts/stonebark/stonebark.nix', 'hosts/stonebark/stonebark-home.nix',
                 'hosts/stonebark/hermes.nix', 'hosts/stonebark/hardware-configuration.nix',
                 'hosts/stonebark/libvirt/pools.nix', 'hosts/stonebark/gatus.nix',
+                'hosts/stonebark/homebox.nix',
                 'tests/synthetic/stonebark-services.nix', 'tests/synthetic/stonebark-hermes.nix',
             })
             self.assertNotIn(b'inputs =', (stone / 'flake.nix').read_bytes())
@@ -363,6 +364,30 @@ class DevDsk(unittest.TestCase):
                                 '--option', 'allow-import-from-derivation', 'false', '--option', 'substituters', '',
                                 '-I', f'src={src}', '--expr', expression, source=src)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'true\n', b''))
+
+    def test_stonebark_homebox(self):
+        self.check_stonebark('''
+          let
+            box = import <src/hosts/stonebark/homebox.nix> {
+              config.hostSpec.username = "fixture";
+              config.sops.secrets.homebox_pepper.path = "/run/secrets/homebox_pepper";
+            };
+            app = box.virtualisation.oci-containers.containers.homebox;
+            inherit (app) environment;
+          in
+          assert app.networks == [ "none" ] && (app.ports or []) == [];
+          assert builtins.elem "/run/homebox-access/socket:/socket" app.volumes;
+          assert builtins.elem "--security-opt=no-new-privileges" app.extraOptions;
+          assert builtins.elem "--read-only" app.extraOptions;
+          assert environment.HBOX_OPTIONS_ALLOW_REGISTRATION == "false" && environment.HBOX_DEMO == "false";
+          assert (app.environmentFiles or []) == [];
+          assert builtins.elem "/run/secrets/homebox_pepper:/pepper:ro" app.volumes;
+          assert app.entrypoint == "/bin/sh" && builtins.head app.cmd == "-ec";
+          assert !(environment ? HBOX_AUTH_API_KEY_PEPPER);
+          assert box.users.groups.homebox.members == [ "fixture" ];
+          assert ! (box ? networking || box ? services);
+          true
+        ''')
 
     def test_stonebark_gatus(self):
         self.check_stonebark('''
