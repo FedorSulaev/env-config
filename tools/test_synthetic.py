@@ -182,6 +182,7 @@ def suite():
             (INPUT, 'rootHashedPassword = "!";', '', 'invalid synthetic metadata'),
             (INPUT, '192.0.2.10', '127.0.0.1', 'invalid synthetic network'),
             (INPUT, 'agent.example.invalid', 'localhost', 'invalid synthetic network'),
+            (INPUT, 'homebox.example.invalid', 'localhost', 'invalid synthetic network'),
             (SOPS, SOPS.read_text(), '{}', 'invalid synthetic SOPS'),
         ):
             original = path.read_bytes()

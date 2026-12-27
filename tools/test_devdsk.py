@@ -369,7 +369,7 @@ class DevDsk(unittest.TestCase):
         self.check_stonebark('''
           let
             box = import <src/hosts/stonebark/homebox.nix> {
-              config.hostSpec.username = "fixture";
+              config.hostSpec.networking = inputs.env-secrets.networking;
               config.sops.secrets.homebox_pepper.path = "/run/secrets/homebox_pepper";
             };
             app = box.virtualisation.oci-containers.containers.homebox;
@@ -380,11 +380,13 @@ class DevDsk(unittest.TestCase):
           assert builtins.elem "--security-opt=no-new-privileges" app.extraOptions;
           assert builtins.elem "--read-only" app.extraOptions;
           assert environment.HBOX_OPTIONS_ALLOW_REGISTRATION == "false" && environment.HBOX_DEMO == "false";
+          assert environment.HBOX_OPTIONS_HOSTNAME == "https://homebox.example.invalid";
           assert (app.environmentFiles or []) == [];
           assert builtins.elem "/run/secrets/homebox_pepper:/pepper:ro" app.volumes;
           assert app.entrypoint == "/bin/sh" && builtins.head app.cmd == "-ec";
           assert !(environment ? HBOX_AUTH_API_KEY_PEPPER);
-          assert box.users.groups.homebox.members == [ "fixture" ];
+          assert (box.users.groups.homebox.members or []) == [];
+          assert box.systemd.services.nginx.serviceConfig.SupplementaryGroups == [ "homebox" ];
           assert ! (box ? networking || box ? services);
           true
         ''')
@@ -480,10 +482,13 @@ class DevDsk(unittest.TestCase):
             budget = "budget.example.invalid";
             files = "files.example.invalid";
             agent = "agent.example.invalid";
+            box = "homebox.example.invalid";
             change = name: attrs: services (nginx // {
               virtualHosts = hosts // { ${name} = hosts.${name} // attrs; };
             }) v;
-            location = name: attrs: change name { locations."/" = hosts.${name}.locations."/" // attrs; };
+            location = name: attrs: change name {
+              locations = hosts.${name}.locations // { "/" = hosts.${name}.locations."/" // attrs; };
+            };
             replace = name: old: new: location name {
               extraConfig = builtins.replaceStrings [ old ] [ new ] hosts.${name}.locations."/".extraConfig;
             };
@@ -497,6 +502,17 @@ class DevDsk(unittest.TestCase):
           assert !(replace files "X-Forwarded-Host" "X-Wrong-Host");
           assert !(replace agent "deny all;" "");
           assert !(replace agent "deny all;" "allow all; deny all;");
+          assert hosts ? ${box};
+          assert !(change box { forceSSL = false; });
+          assert !(change box { enableACME = false; });
+          assert !(location box { proxyPass = "http://127.0.0.1:3100"; });
+          assert !(replace box "deny all;" "");
+          assert !(replace box "allow 192.168.0.0/24;" "allow all;");
+          assert !(replace box "allow ::1;" "allow ::/0;");
+          assert !(replace box "X-Forwarded-For $remote_addr" "X-Forwarded-For $http_x_forwarded_for");
+          assert !(change box { locations = hosts.${box}.locations // {
+            "= /api/v1/users/register".return = "200";
+          }; });
           assert !(location "_" { return = "200"; });
           true
         ''')

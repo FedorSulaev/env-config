@@ -53,6 +53,7 @@
               domain = "agent.example.invalid";
               target = "192.0.2.23:8080";
             };
+            homebox.domain = "homebox.example.invalid";
           };
         };
       };

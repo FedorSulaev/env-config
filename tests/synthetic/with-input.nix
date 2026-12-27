@@ -78,6 +78,7 @@ assert require (
         actual = endpoint "budget" "127.0.0.1:18081";
         nextcloud = endpoint "files" "127.0.0.1:18082";
         hermes = endpoint "agent" "192.0.2.23:8080";
+        homebox.domain = "homebox.example.invalid";
       };
     };
   }

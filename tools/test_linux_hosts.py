@@ -71,7 +71,8 @@ class LinuxHosts(unittest.TestCase):
             h.answer(wrong, h.NAMES[0])
         with patch.object(h, 'run_process', side_effect=[missing, wrong, *answers]) as run:
             h.lookups([], '/resolver', b'fixture')
-            self.assertEqual(run.call_count, 5)
+            self.assertEqual(run.call_count, 6)
+            self.assertEqual(run.call_args_list[-1].args[-1], b'homebox.example.invalid')
             for call in run.call_args_list:
                 self.assertIn('--unshare-net', call.args)
                 self.assertEqual(call.args[-4:-1], ('-s', 'files', 'hosts'))
