@@ -320,7 +320,7 @@ class DevDsk(unittest.TestCase):
                 'hosts/common/home-manager/modules/alacritty-gnome.toml',
                 'hosts/stonebark/stonebark.nix', 'hosts/stonebark/stonebark-home.nix',
                 'hosts/stonebark/hermes.nix', 'hosts/stonebark/hardware-configuration.nix',
-                'hosts/stonebark/libvirt/pools.nix',
+                'hosts/stonebark/libvirt/pools.nix', 'hosts/stonebark/gatus.nix',
                 'tests/synthetic/stonebark-services.nix', 'tests/synthetic/stonebark-hermes.nix',
             })
             self.assertNotIn(b'inputs =', (stone / 'flake.nix').read_bytes())
@@ -363,6 +363,36 @@ class DevDsk(unittest.TestCase):
                                 '--option', 'allow-import-from-derivation', 'false', '--option', 'substituters', '',
                                 '-I', f'src={src}', '--expr', expression, source=src)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'true\n', b''))
+
+    def test_stonebark_gatus(self):
+        self.check_stonebark('''
+          let
+            monitor = network: (import <src/hosts/stonebark/gatus.nix> {
+              config.hostSpec.networking = network;
+              lib.mkForce = x: x;
+            }).services.gatus;
+            network = inputs.env-secrets.networking;
+            inherit (network.dns) riverfall;
+            gatus = monitor network;
+            inherit (gatus.settings) endpoints;
+            alternate = monitor {
+              dns.riverfall = riverfall // { actual.domain = "alternate.example.invalid"; };
+            };
+          in
+          assert gatus.enable && !gatus.openFirewall;
+          assert gatus.settings.web.address == "127.0.0.1" && gatus.settings.storage.type == "memory";
+          assert !(gatus.settings ? alerting);
+          assert builtins.all (e: e.interval == "5m" && e.client.ignore-redirect
+            && !e.client.insecure && !(e ? alerts)
+            && builtins.elem "[CERTIFICATE_EXPIRATION] > 336h" e.conditions) endpoints;
+          assert map (e: e.url) endpoints == [ "https://budget.example.invalid/health"
+            "https://files.example.invalid/status.php" "https://agent.example.invalid/" ];
+          assert (builtins.head alternate.settings.endpoints).url == "https://alternate.example.invalid/health";
+          assert builtins.elem "[BODY].status == UP" (builtins.head endpoints).conditions;
+          assert builtins.elem "[BODY].needsDbUpgrade == false" (builtins.elemAt endpoints 1).conditions;
+          assert builtins.elem "[STATUS] == 302" (builtins.elemAt endpoints 2).conditions;
+          true
+        ''')
 
     def test_stonebark_services(self):
         self.check_stonebark('''
