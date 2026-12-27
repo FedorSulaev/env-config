@@ -61,6 +61,8 @@ assert builtins.elem target [
     home = outputs.homeConfigurations.DevDsk;
     stone = outputs.nixosConfigurations.stonebark.config;
     gatus = stone.services.gatus;
+    box = stone.virtualisation.oci-containers.containers.homebox;
+    secret = stone.sops.secrets.homebox_pepper;
     unit = stone.systemd.services.gatus.serviceConfig;
     mac = outputs.darwinConfigurations.breezora.extendModules {
       modules = [
@@ -160,6 +162,37 @@ assert builtins.elem target [
         || throw "stonebark: unexpected Hermes plugin or profile policy"
       )
       && stone.virtualisation.podman.enable
+      &&
+        box.image
+        == "docker.io/sysadminsmedia/homebox@sha256:0d90e0ea77f582e774e0345892e2daac285c58b612dc380670a86f0648482978"
+      && box.networks == [ "none" ]
+      && box.ports == [ ]
+      && !box.privileged
+      && !box.capabilities.ALL
+      && box.user == "65532:65532"
+      && stone.users.users.homebox.uid == 65532
+      && stone.users.groups.homebox.gid == 65532
+      && box.environment.HBOX_WEB_HOST == "unix?path=/socket/api.sock&mode=660&remove_existing=true"
+      && box.environment.HBOX_OPTIONS_ALLOW_REGISTRATION == "false"
+      && box.environment.HBOX_DEMO == "false"
+      && box.environment.HBOX_SEARCH_DRIVER == "database"
+      && box.environmentFiles == [ ]
+      && !(box.environment ? HBOX_AUTH_API_KEY_PEPPER)
+      && secret.mode == "0400"
+      && secret.owner == "homebox"
+      && secret.restartUnits == [ "podman-homebox.service" ]
+      && stone.users.groups.homebox.members == [ stone.hostSpec.username ]
+      # The unit removes its own RuntimeDirectory on stop, not the socket gate.
+      && stone.systemd.services.podman-homebox.serviceConfig.RuntimeDirectory == "homebox"
+      && builtins.elem "d /run/homebox-access 0710 root homebox -" stone.systemd.tmpfiles.rules
+      && builtins.elem "d /run/homebox-access/socket 0750 homebox homebox -" stone.systemd.tmpfiles.rules
+      && builtins.elem "d /var/lib/homebox 0700 homebox homebox -" stone.systemd.tmpfiles.rules
+      &&
+        box.volumes == [
+          "/var/lib/homebox:/data"
+          "/run/homebox-access/socket:/socket"
+          "${secret.path}:/pepper:ro"
+        ]
       && (
         (import ./stonebark-services.nix) stone.services.nginx stone.virtualisation
         || throw "stonebark: inconsistent ingress or backend declarations"

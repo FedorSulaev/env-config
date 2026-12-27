@@ -77,6 +77,7 @@ in
         ../hosts/common/disks/host-disk.nix
         ../hosts/stonebark/stonebark.nix
         ../hosts/stonebark/gatus.nix
+        ../hosts/stonebark/homebox.nix
         ../hosts/stonebark/hermes.nix
         inputs.home-manager.nixosModules.home-manager
         {

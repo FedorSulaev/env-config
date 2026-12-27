@@ -88,6 +88,7 @@ assert require (
   builtins.fromJSON (builtins.readFile sopsFile) == {
     ddns_env = "INERT";
     nextcloud_env = "INERT";
+    homebox_pepper = "INERT";
     hermes_env = "INERT";
   }
 ) "invalid synthetic SOPS";
