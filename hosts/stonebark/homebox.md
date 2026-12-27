@@ -18,7 +18,7 @@ third parties, including from the browser.
    are free, no other workload uses that identity, and the paths are new or
    trusted. Back up first. Protect root, system Podman and service UID access
    like the data; never dump the application process environment.
-2. In the private `env-secrets` input, add `networking.dns.riverfall.homebox.domain`
+2. Verify the pinned `env-secrets` input supplies `networking.dns.riverfall.homebox.domain`
    (a unique DNS name only, no scheme or target). Make LAN DNS resolve it directly
    to Stonebark's LAN IPv4 address. The host's own hosts file does not configure
    other devices. Do not route through a proxy or NAT that makes outside traffic
@@ -29,13 +29,13 @@ third parties, including from the browser.
    clients may see a redirect, certificate or denial, not the application. If
    challenge validation is unavailable, stop and plan DNS-01 separately rather
    than opening the backend or weakening the allowlist. No new firewall ports.
-3. In the separate private SOPS workflow, set Stonebark `homebox_pepper` to
+3. In the separate private SOPS workflow, verify Stonebark `homebox_pepper` is
    32 random bytes encoded as 64 lowercase hex digits, no prefix. This supplies
    `HBOX_AUTH_API_KEY_PEPPER` only inside the container. Generate once securely;
    never print it, put plaintext in Git, Nix or command arguments, or rotate
-   on restart. Preserve it for recovery. The **selected** private input must
-   include the domain and encrypted key; the unchanged lock doesn't pick up new commits.
-   Review any pin and fixture-lock guard updates separately before activation.
+   on restart. Preserve it for recovery. Synthetic checks do not verify the
+   private domain or encrypted key. If either is missing, stop. A later private
+   commit requires a new root lock pin and matching `tools/sources.py` guard.
 4. After owner activation verify the Nginx unit gained supplementary group
    `homebox` (a config reload alone cannot change groups), no login users did,
    `/run/homebox-access` is root:homebox 0710 and unrelated users cannot connect.
