@@ -60,6 +60,8 @@ assert builtins.elem target [
     };
     home = outputs.homeConfigurations.DevDsk;
     stone = outputs.nixosConfigurations.stonebark.config;
+    gatus = stone.services.gatus;
+    unit = stone.systemd.services.gatus.serviceConfig;
     mac = outputs.darwinConfigurations.breezora.extendModules {
       modules = [
         ({ lib, config, ... }: {
@@ -144,6 +146,14 @@ assert builtins.elem target [
     else
       stone.hostSpec.hostName == "test-node"
       && stone.services.nginx.enable
+      && gatus.enable
+      && gatus.settings.web.address == "127.0.0.1"
+      && !(builtins.elem gatus.settings.web.port stone.networking.firewall.allowedTCPPorts)
+      && gatus.environmentFile == null
+      && unit.DynamicUser
+      && unit.NoNewPrivileges
+      && unit.AmbientCapabilities == ""
+      && unit.CapabilityBoundingSet == ""
       && stone.services.hermes-agent.enable
       && (
         (import ./stonebark-hermes.nix) checked.nixpkgs.lib checked.env-secrets.hermes

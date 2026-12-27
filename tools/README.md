@@ -316,6 +316,24 @@ for `breezora`, `x86_64-linux` otherwise).
   After authorized activation, verify both HTTPS clients, the Hermes restriction
   and that neither backend port is reachable off-host over IPv4 or IPv6.
   Roll back Nginx and both mappings together; reverting restores broader binds.
+
+  **Stonebark dashboard.** On activation Gatus listens only on `127.0.0.1`
+  (NixOS default port `8080`). Check for a port conflict before switching.
+  Open `http://127.0.0.1:8080/` locally. From an existing SSH client with
+  forwarding permitted, run `ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:127.0.0.1:8080 stonebark`
+  using your usual host alias, then visit `http://127.0.0.1:18080/` there.
+  Close the tunnel when finished. Local users can see the dashboard; there
+  is no login, LAN listener, reverse proxy, notification route or disk history.
+
+  Every five minutes Gatus checks the existing HTTPS names through local host
+  resolution, not external DNS or WAN reachability. It verifies TLS and flags
+  certificates with 14 days or less remaining. It checks Actual's health,
+  Nextcloud's readiness flags and the Hermes 302, not the redirect destination
+  or a signed-in session. Keep using `tools/stonebark_health.py` manually for
+  the stricter redirect check, systemd units and storage. This host cannot
+  report its own outage. After an approved switch verify the listener and
+  all three results; investigate failures without weakening TLS or access
+  controls. Revert the module change and switch back to remove the dashboard.
 - `stonebark-hosts` selects `nixosConfigurations.stonebark.config.environment.etc.hosts.source`.
   For `test-node`, `networking.extraHosts` must map `budget`, `files` and `agent`
   under `example.invalid` to `192.0.2.10`. Expecting the wrong address `192.0.2.21`
