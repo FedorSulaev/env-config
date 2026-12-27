@@ -512,7 +512,7 @@ in
       };
 
       nextcloud = {
-        image = "docker.io/library/nextcloud@sha256:74c22796c8ff5537dd564394b47951cb90e4aa5e0f11467d062c539bb036bc35";
+        image = "docker.io/library/nextcloud@sha256:83198f8963964ecc32e373af91b18f3b19600c51afd9d3ec908d52099c22def8";
         autoStart = true;
         dependsOn = [
           "nextcloud-db"
