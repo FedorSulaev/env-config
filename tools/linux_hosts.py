@@ -16,7 +16,7 @@ from m1_common import (Failure, capture, emit, preserve, regular, require, run_p
 from test_synthetic import tool
 
 
-NAMES = [service + b'.example.invalid' for service in (b'budget', b'files', b'agent')]
+NAMES = [service + b'.example.invalid' for service in (b'budget', b'files', b'agent', b'homebox')]
 
 
 def closure_paths(listing):

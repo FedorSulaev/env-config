@@ -144,6 +144,7 @@ assert builtins.elem target [
           192.0.2.10 budget.example.invalid
           192.0.2.10 files.example.invalid
           192.0.2.10 agent.example.invalid
+          192.0.2.10 homebox.example.invalid
         ''
     else
       stone.hostSpec.hostName == "test-node"
@@ -174,6 +175,7 @@ assert builtins.elem target [
       && stone.users.groups.homebox.gid == 65532
       && box.environment.HBOX_WEB_HOST == "unix?path=/socket/api.sock&mode=660&remove_existing=true"
       && box.environment.HBOX_OPTIONS_ALLOW_REGISTRATION == "false"
+      && box.environment.HBOX_OPTIONS_HOSTNAME == "https://homebox.example.invalid"
       && box.environment.HBOX_DEMO == "false"
       && box.environment.HBOX_SEARCH_DRIVER == "database"
       && box.environmentFiles == [ ]
@@ -181,7 +183,8 @@ assert builtins.elem target [
       && secret.mode == "0400"
       && secret.owner == "homebox"
       && secret.restartUnits == [ "podman-homebox.service" ]
-      && stone.users.groups.homebox.members == [ stone.hostSpec.username ]
+      && stone.users.groups.homebox.members == [ ]
+      && builtins.elem "homebox" stone.systemd.services.nginx.serviceConfig.SupplementaryGroups
       # The unit removes its own RuntimeDirectory on stop, not the socket gate.
       && stone.systemd.services.podman-homebox.serviceConfig.RuntimeDirectory == "homebox"
       && builtins.elem "d /run/homebox-access 0710 root homebox -" stone.systemd.tmpfiles.rules

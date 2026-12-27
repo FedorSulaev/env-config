@@ -62,6 +62,22 @@ nginx.enable
   allow 192.168.0.0/24;
   deny all;
 ''
+&& hosts."homebox.example.invalid".locations."= /api/v1/users/register".return == "403"
+&& proxy "homebox" "unix:/run/homebox-access/socket/api.sock" false ''
+  allow 127.0.0.1;
+  allow ::1;
+  allow 192.168.0.0/24;
+  deny all;
+
+  client_max_body_size 10m;
+  proxy_cookie_flags ~ secure;
+  proxy_set_header Host $host;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header X-Forwarded-For $remote_addr;
+  proxy_set_header X-Forwarded-Host $host;
+  proxy_set_header X-Forwarded-Proto https;
+  proxy_set_header X-Forwarded-Port 443;
+''
 && virtualisation.podman.defaultNetwork.settings.dns_enabled
 && virtualisation.oci-containers.backend == "podman"
 && actualBudget.ports == [ "127.0.0.1:18081:5006" ]

@@ -1,10 +1,8 @@
 { config, ... }:
 {
-  # Match the rootless image. Only the owner may traverse the root-owned gate.
-  users.groups.homebox = {
-    gid = 65532;
-    members = [ config.hostSpec.username ];
-  };
+  # Only the proxy unit needs supplementary socket access, not login users.
+  users.groups.homebox.gid = 65532;
+  systemd.services.nginx.serviceConfig.SupplementaryGroups = [ "homebox" ];
   users.users.homebox = {
     uid = 65532;
     isSystemUser = true;
@@ -50,6 +48,7 @@
       HBOX_WEB_HOST = "unix?path=/socket/api.sock&mode=660&remove_existing=true";
       HBOX_DEMO = "false";
       HBOX_OPTIONS_ALLOW_REGISTRATION = "false";
+      HBOX_OPTIONS_HOSTNAME = "https://${config.hostSpec.networking.dns.riverfall.homebox.domain}";
       HBOX_OPTIONS_ALLOW_ANALYTICS = "false";
       HBOX_OPTIONS_GITHUB_RELEASE_CHECK = "false";
       HBOX_SEARCH_DRIVER = "database";

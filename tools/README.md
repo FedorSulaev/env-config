@@ -301,7 +301,8 @@ for `breezora`, `x86_64-linux` otherwise).
   on `budget.example.invalid`, then checks that expecting `false` fails for
   exactly that reason. Neither control changes the host configuration.
   The ingress check covers TLS, ACME, the default rejection, WebSockets and
-  exact root-location directives (including the Hermes allowlist and final deny).
+  exact root-location directives (including the Hermes and Homebox allowlists and final denies).
+  [Homebox](../hosts/stonebark/homebox.md) uses a Unix socket, no TCP target.
   Run `./tools/run python3 -I -B tools/test_devdsk.py -k stonebark` for local
   declaration and mutation tests without a prepared store.
 
@@ -335,7 +336,7 @@ for `breezora`, `x86_64-linux` otherwise).
   all three results; investigate failures without weakening TLS or access
   controls. Revert the module change and switch back to remove the dashboard.
 - `stonebark-hosts` selects `nixosConfigurations.stonebark.config.environment.etc.hosts.source`.
-  For `test-node`, `networking.extraHosts` must map `budget`, `files` and `agent`
+  For `test-node`, `networking.extraHosts` must map `budget`, `files`, `agent` and `homebox`
   under `example.invalid` to `192.0.2.10`. Expecting the wrong address `192.0.2.21`
   instead must fail with the exact mismatch. Only this record adds `output`
   (hosts), `stdenvNoCC` and `getent` (Stonebark packages). These are expected
@@ -405,7 +406,7 @@ offline (sandbox required, one job/core, no links). Each `getent -s files hosts`
 gets a fresh network-isolated root with only the resolver closure and read-only
 hosts data. Require exit 0, empty stderr, the evaluation record, build path,
 absent (exit 2) and wrong-IP budget controls, and `192.0.2.10` for budget,
-files and agent under `example.invalid`. No DNS, services, boot or installation.
+files, agent and homebox under `example.invalid`. No DNS, services, boot or installation.
 
 Allow 120 seconds per Nix command and five per lookup. Only discard the
 consumed store and `devdsk.*` and `linux.*` scratch after verifying all

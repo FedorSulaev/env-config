@@ -178,6 +178,31 @@ in
             '';
           };
         };
+        "${riverfall.homebox.domain}" = {
+          enableACME = true;
+          forceSSL = true;
+          # Registration is only for a separate, unproxied first-run socket.
+          locations."= /api/v1/users/register".return = "403";
+          locations."/" = {
+            proxyPass = "http://unix:/run/homebox-access/socket/api.sock";
+            proxyWebsockets = false;
+            extraConfig = ''
+              allow 127.0.0.1;
+              allow ::1;
+              allow 192.168.0.0/24;
+              deny all;
+
+              client_max_body_size 10m;
+              proxy_cookie_flags ~ secure;
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $remote_addr;
+              proxy_set_header X-Forwarded-Host $host;
+              proxy_set_header X-Forwarded-Proto https;
+              proxy_set_header X-Forwarded-Port 443;
+            '';
+          };
+        };
         "obsistant.com" = {
           enableACME = true;
           forceSSL = true;
@@ -215,6 +240,7 @@ in
         ${stonebarkIp} ${config.hostSpec.networking.dns.riverfall.actual.domain}
         ${stonebarkIp} ${config.hostSpec.networking.dns.riverfall.nextcloud.domain}
         ${stonebarkIp} ${config.hostSpec.networking.dns.riverfall.hermes.domain}
+        ${stonebarkIp} ${riverfall.homebox.domain}
       '';
   };
 

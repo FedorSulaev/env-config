@@ -78,7 +78,7 @@ class Systems(unittest.TestCase):
                  f'"output":"{prefix}hosts","stdenvNoCC":"{prefix}stdenv-linux-no-cc",'
                  f'"system":"x86_64-linux","target":"stonebark-hosts"}}\nbuilt: {prefix}hosts\n'
                  'budget controls: absent (2), rejected 192.0.2.21\n' + ''.join(
-                     f'{n}.example.invalid -> 192.0.2.10\n' for n in ('budget', 'files', 'agent'))).encode()
+                     f'{n}.example.invalid -> 192.0.2.10\n' for n in ('budget', 'files', 'agent', 'homebox'))).encode()
         (self.repo / 'linux_hosts').write_bytes(hosts)
         self.data, self.hosts = data, hosts
 
