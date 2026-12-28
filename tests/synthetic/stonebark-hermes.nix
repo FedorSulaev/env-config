@@ -1,14 +1,22 @@
 # Inspect the values passed to the YAML writer, without reading a derivation.
 lib: fixture:
 let
-  render =
+  moduleFor =
     hermes:
-    (import ../../hosts/stonebark/hermes.nix {
+    import ../../hosts/stonebark/hermes.nix {
       inherit lib;
       inputs.env-secrets = { inherit hermes; };
       config.hostSpec.networking.dns.riverfall.hermes.domain = "agent.example.invalid";
       pkgs.formats.yaml = _: { generate = _: settings: settings; };
-    }).services.hermes-agent;
+    };
+  render = hermes: (moduleFor hermes).services.hermes-agent;
+  bindings =
+    hermes: (moduleFor hermes).systemd.services.hermes-agent.serviceConfig.BindReadOnlyPaths or [ ];
+  withTechnology = fixture // {
+    profiles = fixture.profiles // {
+      technology = fixture.profiles.sample;
+    };
+  };
   check =
     hermes: expected:
     let
@@ -56,6 +64,12 @@ let
   };
 in
 check fixture { auto_apply = false; }
+&& bindings fixture == [ ]
+&&
+  bindings withTechnology == [
+    "-/var/lib/hermes/home/.config/gh:/var/lib/hermes/.hermes/profiles/technology/gh"
+  ]
+&& (render withTechnology).environment == { TZ = "Europe/Bucharest"; }
 &&
   scheduled.configFile.platform_toolsets == {
     cli = [ "file" ];
