@@ -102,6 +102,13 @@ let
 
 in
 {
+  # Routed Kanban checks use <assignee home>/gh, not the gateway's login.
+  # Reuse the provisioned CLI directory without copying credentials or
+  # replacing the profile's .env. Missing login must not prevent startup.
+  systemd.services.hermes-agent.serviceConfig.BindReadOnlyPaths = lib.optional (
+    namedProfiles ? technology
+  ) "-${stateDir}/home/.config/gh:${stateDir}/.hermes/profiles/technology/gh";
+
   services.hermes-agent = {
     enable = true;
     addToSystemPackages = true;
