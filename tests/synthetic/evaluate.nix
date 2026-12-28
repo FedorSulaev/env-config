@@ -157,6 +157,15 @@ assert builtins.elem target [
       stone.hostSpec.hostName == "test-node"
       && builtins.elem stonePkgs.brave stoneHome.home.packages
       && builtins.elem stonePkgs.chatgpt stoneHome.home.packages
+      && stoneHome.home.sessionVariables.BROWSER == "brave"
+      &&
+        stoneHome.xdg.configFile."gnome-mimeapps.list".text == ''
+          [Default Applications]
+          x-scheme-handler/http=brave-browser.desktop;
+          x-scheme-handler/https=brave-browser.desktop;
+          text/html=brave-browser.desktop;
+          application/xhtml+xml=brave-browser.desktop;
+        ''
       && stone.services.nginx.enable
       && !stone.services.stonebarkBackup.enable
       && !(stone.services.restic.backups ? stonebark)
