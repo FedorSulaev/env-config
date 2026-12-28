@@ -29,6 +29,8 @@
       gnomeExtensions.appindicator
       blanket
       bitwarden-cli
+      brave
+      chatgpt
       nerd-fonts.jetbrains-mono
       alacritty
       steam
