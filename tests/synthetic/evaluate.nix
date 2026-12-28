@@ -60,6 +60,8 @@ assert builtins.elem target [
     };
     home = outputs.homeConfigurations.DevDsk;
     stone = outputs.nixosConfigurations.stonebark.config;
+    stoneHome = stone.home-manager.users.${checked.env-secrets.stonebark.username};
+    stonePkgs = outputs.nixosConfigurations.stonebark.pkgs;
     manual =
       (outputs.nixosConfigurations.stonebark.extendModules {
         modules = [ { services.stonebarkBackup.enable = true; } ];
@@ -153,6 +155,8 @@ assert builtins.elem target [
         ''
     else
       stone.hostSpec.hostName == "test-node"
+      && builtins.elem stonePkgs.brave stoneHome.home.packages
+      && builtins.elem stonePkgs.chatgpt stoneHome.home.packages
       && stone.services.nginx.enable
       && !stone.services.stonebarkBackup.enable
       && !(stone.services.restic.backups ? stonebark)
