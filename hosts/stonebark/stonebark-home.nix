@@ -20,6 +20,7 @@
     homeDirectory = "/home/${config.hostSpec.username}";
     stateVersion = "26.05";
     sessionVariables = {
+      BROWSER = "brave";
       MOZ_ENABLE_WAYLAND = "1";
       NIXOS_OZONE_WL = "1";
     };
@@ -45,6 +46,15 @@
     file.".config/alacritty/alacritty.toml".source =
       ./../common/home-manager/modules/alacritty-gnome.toml;
   };
+
+  # Override only GNOME's web defaults; leave the user's mimeapps.list writable.
+  xdg.configFile."gnome-mimeapps.list".text = ''
+    [Default Applications]
+    x-scheme-handler/http=brave-browser.desktop;
+    x-scheme-handler/https=brave-browser.desktop;
+    text/html=brave-browser.desktop;
+    application/xhtml+xml=brave-browser.desktop;
+  '';
 
   dconf.settings = {
     "org/gnome/desktop/input-sources" = {
