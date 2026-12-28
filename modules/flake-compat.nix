@@ -78,6 +78,7 @@ in
         ../hosts/stonebark/stonebark.nix
         ../hosts/stonebark/gatus.nix
         ../hosts/stonebark/homebox.nix
+        ../hosts/stonebark/restic.nix
         ../hosts/stonebark/hermes.nix
         inputs.home-manager.nixosModules.home-manager
         {

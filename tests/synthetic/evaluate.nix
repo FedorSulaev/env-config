@@ -60,6 +60,11 @@ assert builtins.elem target [
     };
     home = outputs.homeConfigurations.DevDsk;
     stone = outputs.nixosConfigurations.stonebark.config;
+    manual =
+      (outputs.nixosConfigurations.stonebark.extendModules {
+        modules = [ { services.stonebarkBackup.enable = true; } ];
+      }).config;
+    backup = manual.services.restic.backups.stonebark;
     gatus = stone.services.gatus;
     box = stone.virtualisation.oci-containers.containers.homebox;
     secret = stone.sops.secrets.homebox_pepper;
@@ -149,6 +154,25 @@ assert builtins.elem target [
     else
       stone.hostSpec.hostName == "test-node"
       && stone.services.nginx.enable
+      && !stone.services.stonebarkBackup.enable
+      && !(stone.services.restic.backups ? stonebark)
+      && !(stone.sops.secrets ? restic_password)
+      && !(stone.sops.secrets ? restic_identity)
+      && !(stone.systemd.services ? restic-backups-stonebark)
+      && !(stone.systemd.timers ? restic-backups-stonebark)
+      && !(manual.systemd.timers ? restic-backups-stonebark)
+      && builtins.all (name: builtins.hasAttr name manual.systemd.services) [
+        "podman-actualBudget"
+        "podman-nextcloud"
+        "podman-nextcloud-db"
+        "podman-homebox"
+        "hermes-agent"
+        "restic-backups-stonebark"
+      ]
+      && !backup.initialize
+      && backup.pruneOpts == [ ]
+      && backup.passwordFile == "/run/secrets/restic_password"
+      && manual.sops.secrets.restic_identity.path == "/run/secrets/restic_identity"
       && gatus.enable
       && gatus.settings.web.address == "127.0.0.1"
       && !(builtins.elem gatus.settings.web.port stone.networking.firewall.allowedTCPPorts)

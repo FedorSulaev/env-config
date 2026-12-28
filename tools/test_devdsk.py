@@ -322,6 +322,7 @@ class DevDsk(unittest.TestCase):
                 'hosts/stonebark/hermes.nix', 'hosts/stonebark/hardware-configuration.nix',
                 'hosts/stonebark/libvirt/pools.nix', 'hosts/stonebark/gatus.nix',
                 'hosts/stonebark/homebox.nix',
+                'hosts/stonebark/restic.nix', 'hosts/stonebark/restic.py',
                 'tests/synthetic/stonebark-services.nix', 'tests/synthetic/stonebark-hermes.nix',
             })
             self.assertNotIn(b'inputs =', (stone / 'flake.nix').read_bytes())
