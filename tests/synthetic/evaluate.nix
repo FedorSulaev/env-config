@@ -72,6 +72,8 @@ assert builtins.elem target [
         modules = [ { services.stonebarkBackup.enable = true; } ];
       }).config;
     backup = manual.services.restic.backups.stonebark;
+    cron = stone.systemd.services.nextcloud-cron;
+    timer = stone.systemd.timers.nextcloud-cron;
     gatus = stone.services.gatus;
     box = stone.virtualisation.oci-containers.containers.homebox;
     secret = stone.sops.secrets.homebox_pepper;
@@ -181,6 +183,12 @@ assert builtins.elem target [
           application/xhtml+xml=brave-browser.desktop;
         ''
       && stone.services.nginx.enable
+      && builtins.elem "timers.target" timer.wantedBy
+      && timer.timerConfig.OnBootSec == "5min"
+      && timer.timerConfig.OnUnitActiveSec == "5min"
+      && cron.serviceConfig.Type == "oneshot"
+      && builtins.elem "podman-nextcloud.service" cron.after
+      && !(builtins.elem "podman-nextcloud.service" (cron.wants ++ cron.requires))
       && !stone.services.stonebarkBackup.enable
       && !(stone.services.restic.backups ? stonebark)
       && !(stone.sops.secrets ? restic_password)

@@ -322,6 +322,7 @@ class DevDsk(unittest.TestCase):
                 'hosts/stonebark/hermes.nix', 'hosts/stonebark/hardware-configuration.nix',
                 'hosts/stonebark/libvirt/pools.nix', 'hosts/stonebark/gatus.nix',
                 'hosts/stonebark/homebox.nix',
+                'hosts/stonebark/nextcloud-cron.nix', 'hosts/stonebark/nextcloud_cron.py',
                 'hosts/stonebark/restic.nix', 'hosts/stonebark/restic.py',
                 'hosts/stonebark/validation.nix', 'tools/packages.nix',
                 'tests/synthetic/stonebark-services.nix', 'tests/synthetic/stonebark-hermes.nix',
@@ -366,6 +367,21 @@ class DevDsk(unittest.TestCase):
                                 '--option', 'allow-import-from-derivation', 'false', '--option', 'substituters', '',
                                 '-I', f'src={src}', '--expr', expression, source=src)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'true\n', b''))
+
+    def test_stonebark_nextcloud_cron(self):
+        self.check_stonebark('''
+          let
+            units = (import <src/hosts/stonebark/nextcloud-cron.nix> { pkgs = {}; }).systemd;
+            timer = units.timers.nextcloud-cron;
+            job = units.services.nextcloud-cron;
+          in
+          assert timer.wantedBy == [ "timers.target" ];
+          assert timer.timerConfig.OnBootSec == "5min" && timer.timerConfig.OnUnitActiveSec == "5min";
+          assert job.serviceConfig.Type == "oneshot" && !(job.serviceConfig.RemainAfterExit or false);
+          assert job.after == [ "podman-nextcloud.service" ];
+          assert (job.wants or []) == [] && (job.requires or []) == [] && (job.wantedBy or []) == [];
+          true
+        ''')
 
     def test_stonebark_homebox(self):
         self.check_stonebark('''

@@ -1,5 +1,6 @@
 """Private hooks for the Stonebark systemd Restic unit. Never run by hand."""
 
+import fcntl
 import json
 import os
 import re
@@ -16,6 +17,7 @@ RECEIPT = REPO.with_suffix('.receipt')
 STATE = Path('/var/lib/stonebark-backup')
 STAGE = STATE / 'capture'
 RUNTIME = Path('/run/restic-backups-stonebark')
+INFLIGHT = Path('/run/stonebark-nextcloud-cron.inflight')
 SOURCES = {
     'actualbudget': ('podman-actualBudget.service', Path('/var/lib/actualbudget')),
     'homebox': ('podman-homebox.service', Path('/var/lib/homebox')),
@@ -113,6 +115,22 @@ def dump_database():
 
 def prepare():
     (STATE / 'pending').touch()
+    # Drain nextcloud-cron within the prepare timeout, before any downtime.
+    fd = os.open(SOURCES['nextcloud'][1].parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            INFLIGHT.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise RuntimeError('Nextcloud cron completion unconfirmed')
+        capture()
+    finally:
+        os.close(fd)
+
+
+def capture():
     preflight()
     STAGE.mkdir(mode=0o700)
     (RUNTIME / 'owned').touch(exist_ok=False)
