@@ -28,6 +28,16 @@ A cold cache may require the pinned GitHub archive and Nix package downloads
 or local builds. A reviewed change to the root nixpkgs pin also changes these
 tools; there is no second lock to maintain.
 
+On Stonebark, [the NixOS module](../hosts/stonebark/validation.nix) keeps the
+public nixpkgs source, tool derivations and shell outputs (including selected
+manuals) in `system.extraDependencies`. It uses the same [package list](packages.nix)
+as `./tools/run`, without host overlays, PATH changes or a refresh job. No
+change to the launcher command is needed. Retention lasts while a matching
+system generation is rooted. After a pin or list change, a separately approved
+rebuild and activation are needed to retain the new set. For rollback, use the
+previous generation with its matching checkout. This does not cache the public
+sources downloaded by the system recipes.
+
 ## Static checks
 
 Use `./tools/run just static` to run the four recipes below in order, then
