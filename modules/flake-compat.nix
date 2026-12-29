@@ -80,6 +80,7 @@ in
         ../hosts/stonebark/homebox.nix
         ../hosts/stonebark/restic.nix
         ../hosts/stonebark/hermes.nix
+        ../hosts/stonebark/validation.nix
         inputs.home-manager.nixosModules.home-manager
         {
           home-manager = {

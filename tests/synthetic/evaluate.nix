@@ -62,6 +62,11 @@ assert builtins.elem target [
     stone = outputs.nixosConfigurations.stonebark.config;
     stoneHome = stone.home-manager.users.${checked.env-secrets.stonebark.username};
     stonePkgs = outputs.nixosConfigurations.stonebark.pkgs;
+    retained = stone.system.extraDependencies;
+    validationTools = import ../../tools/packages.nix {
+      source = checked.nixpkgs.outPath;
+      system = "x86_64-linux";
+    };
     manual =
       (outputs.nixosConfigurations.stonebark.extendModules {
         modules = [ { services.stonebarkBackup.enable = true; } ];
@@ -155,6 +160,15 @@ assert builtins.elem target [
         ''
     else
       stone.hostSpec.hostName == "test-node"
+      && builtins.elem checked.nixpkgs.outPath retained
+      && builtins.any (tool: tool.pname or null == "actionlint") validationTools
+      && builtins.all (
+        tool:
+        builtins.elem tool.drvPath retained
+        && builtins.all (name: builtins.elem tool.${name}.outPath retained) (
+          tool.meta.outputsToInstall or tool.outputs
+        )
+      ) validationTools
       && builtins.elem stonePkgs.brave stoneHome.home.packages
       && builtins.elem stonePkgs.chatgpt stoneHome.home.packages
       && stoneHome.home.sessionVariables.BROWSER == "brave"
