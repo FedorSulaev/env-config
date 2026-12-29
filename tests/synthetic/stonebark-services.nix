@@ -8,11 +8,22 @@ let
     nextcloud-redis
     ;
   inherit (nextcloud) environment dependsOn;
+  defaults = builtins.toFile "stonebark.config.php" ''
+    <?php
+    $CONFIG = [
+        'maintenance_window_start' => 22,
+        'default_phone_region' => 'RO',
+    ];
+  '';
   hosts = nginx.virtualHosts;
+  files = hosts."files.example.invalid";
   davRedirect =
     protocol:
-    (hosts."files.example.invalid".locations."= /.well-known/${protocol}".return or null)
-    == "301 https://$server_name/remote.php/dav/";
+    let
+      location = files.locations."= /.well-known/${protocol}" or { };
+    in
+    (location.return or null) == "301 https://$server_name/remote.php/dav/"
+    && (location.extraConfig or "") == "";
   proxy =
     name: upstream: websockets: directives:
     let
@@ -37,6 +48,14 @@ nginx.enable
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto https;
 ''
+&&
+  (files.extraConfig or "") == ''
+    proxy_hide_header Strict-Transport-Security;
+    add_header Strict-Transport-Security "max-age=15552000" always;
+  ''
+&& builtins.all (name: name == "files.example.invalid" || (hosts.${name}.extraConfig or "") == "") (
+  builtins.attrNames hosts
+)
 && davRedirect "caldav"
 && davRedirect "carddav"
 && proxy "files" "127.0.0.1:18082" false ''
@@ -88,6 +107,13 @@ nginx.enable
 && virtualisation.oci-containers.backend == "podman"
 && actualBudget.ports == [ "127.0.0.1:18081:5006" ]
 && nextcloud.ports == [ "127.0.0.1:18082:80" ]
+&&
+  nextcloud.volumes == [
+    "/var/lib/nextcloud/html:/var/www/html"
+    "${defaults}:/var/www/html/config/stonebark.config.php:ro"
+  ]
+&& nextcloud-db.volumes == [ "/var/lib/nextcloud/postgres:/var/lib/postgresql/data" ]
+&& (nextcloud-redis.volumes or [ ]) == [ ]
 && (nextcloud-db.ports or [ ]) == [ ]
 && (nextcloud-redis.ports or [ ]) == [ ]
 && environment.POSTGRES_HOST == "nextcloud-db"
