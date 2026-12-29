@@ -9,6 +9,10 @@ let
     ;
   inherit (nextcloud) environment dependsOn;
   hosts = nginx.virtualHosts;
+  davRedirect =
+    protocol:
+    (hosts."files.example.invalid".locations."= /.well-known/${protocol}".return or null)
+    == "301 https://$server_name/remote.php/dav/";
   proxy =
     name: upstream: websockets: directives:
     let
@@ -33,6 +37,8 @@ nginx.enable
   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
   proxy_set_header X-Forwarded-Proto https;
 ''
+&& davRedirect "caldav"
+&& davRedirect "carddav"
 && proxy "files" "127.0.0.1:18082" false ''
   proxy_http_version 1.1;
   proxy_set_header Connection "";

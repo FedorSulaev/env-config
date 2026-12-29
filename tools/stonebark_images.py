@@ -28,7 +28,7 @@ import sys
 
 PLATFORM = 'linux/amd64'
 # Recheck all four container image declarations before refreshing this module hash.
-MODULE_SHA256 = '69c0774b03aceebd3082754a17ddd0e0c3f261d48cc0267fa92d6f459e82e9de'
+MODULE_SHA256 = '0b77cbf494629d33ac9d7d8b0c1c3a66db28e09201a8f65d87e895ea33c4e70d'
 DECLARED = {
     'actualBudget': 'docker.io/actualbudget/actual-server@sha256:85fa37b0cd2f5730ad2554210557f31fc650463c415c7bf95303944ed711f7bb',
     'nextcloud-db': 'docker.io/library/postgres@sha256:5a6fcbc5d93831991d2386fa634509b3c49a1ac5ffb70c13c2322840f821d7e7',
