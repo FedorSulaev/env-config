@@ -334,6 +334,59 @@ for `breezora`, `x86_64-linux` otherwise).
   and that neither backend port is reachable off-host over IPv4 or IPv6.
   Roll back Nginx and both mappings together; reverting restores broader binds.
 
+  **Nextcloud background jobs (Stonebark).** Run the offline command, guard and
+  lock tests with `./tools/run python3 -IB tools/test_nextcloud_cron.py`.
+  Before separately authorized activation, confirm AJAX mode, record the last
+  run time and rule out competing timers, crontabs, sidecars and external
+  Webcron calls. Check for pending upgrades or maintenance. Retain the previous
+  generation and a tested recovery point. Before activation, pause new AJAX
+  job requests and drain existing jobs; keep requests paused until Cron mode
+  is confirmed. The timer may fire immediately if uptime exceeds five minutes.
+
+  `nextcloud-cron.timer` schedules a non-overlapping job every five minutes.
+  It never starts a stopped container. Both `occ status` and `cron.php` target
+  the same inspected full container ID, not a replacement by name. Each probe
+  (unit state, container inspection, status) has a 30-second deadline and a
+  16 KiB stdout limit. The writer has 10 minutes; systemd enforces a 12-minute
+  start timeout for the whole oneshot. These deadlines bound the host clients,
+  not PHP inside the container. The first successful CLI `cron.php`
+  run as `www-data` automatically selects Cron; no configuration script is
+  needed. Leave `maintenance_window_start` to a separate owner decision.
+  After activation, inspect `systemctl list-timers nextcloud-cron.timer` and
+  `journalctl -u nextcloud-cron.service` locally. Confirm Cron in Administration
+  settings and verify the last-run timestamp advances on **two** successive
+  ticks. In the container as `www-data` in `/var/www/html`, run
+  `php -d apc.enable_cli=1 occ config:app:get core lastcron`.
+  A successful unit can also mean a skip: stopped/transitioning, maintenance,
+  upgrade pending or busy. Investigate failures or a stale timestamp privately.
+
+  [Backups](../hosts/stonebark/restic.md) stay off by default. If enabled,
+  preparation waits for the entire tick within its existing 15-minute timeout;
+  ticks skip while it holds the lock on `/var/lib/nextcloud`. Drain other
+  writers separately.
+
+  **Interrupted jobs.** Before `occ status`, the root service exclusively creates
+  `/run/stonebark-nextcloud-cron.inflight` and keeps it through `cron.php`.
+  The service removes its marker after `cron.php` succeeds. If `occ status`
+  exits successfully but reports maintenance or a pending upgrade, the service
+  clears the marker and skips the writer. Invalid status data after a successful
+  exit also clears the marker but fails the tick.
+
+  An overflow, timeout, interruption, nonzero exit or other unconfirmed completion
+  of either exec leaves the marker blocking ticks and backup preparation. It
+  survives service restarts, not a host reboot. Never clear a leftover marker
+  automatically or based on age. For recovery the owner must pause the timer,
+  prevent manual and scheduled retries of both jobs, and verify that
+  neither the host launcher nor any `occ` or `cron.php` worker remains,
+  including in a previously targeted container.
+  Only then may the owner remove the marker and allow retries. If unsure,
+  leave it in place.
+
+  To roll back with approval, stop the timer, let the job finish,
+  restore the previous generation and select AJAX again in Administration
+  settings. Verify the mode and absence of the timer. Switching generations
+  does not undo completed jobs or restore application data.
+
   **Stonebark dashboard.** On activation Gatus listens only on `127.0.0.1`
   (NixOS default port `8080`). Check for a port conflict before switching.
   Open `http://127.0.0.1:8080/` locally. From an existing SSH client with
