@@ -33,6 +33,12 @@ def require(condition, message):
         raise Failure(message)
 
 
+def store_location(path):
+    # Hermes sweeps each profile's cache/scratch independently of the suite.
+    require(not any(p.name == 'scratch' and p.parent.name == 'cache'
+                    for p in (path, *path.parents)), 'use a private unswept fixture directory')
+
+
 def emit(data, fd=1):
     if isinstance(data, str):
         data = data.encode()

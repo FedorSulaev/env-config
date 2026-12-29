@@ -13,7 +13,7 @@ sys.path.insert(0, 'tools')
 import sources
 from diagnostics import abort, step
 from m1_common import (Failure, ProcessCloseFailure, capture, emit, regular, require, run_process, status,
-                       tracked, validating_output)
+                       store_location, tracked, validating_output)
 from test_synthetic import FILES, tool
 
 
@@ -23,6 +23,7 @@ def prepared(name):
         require(re.fullmatch(r'(/[A-Za-z0-9_.-]+)+', name) and str(store) == name and
                 str(store.parent) == os.environ.get('TMPDIR') and '..' not in store.parts and
                 store.parts[1] not in ('nix', 'dev', 'proc', 'sys'), 'path')
+        store_location(store)
         marker = store / '.fixture-store'
         regular(marker)
         for path in (store.parent, store):

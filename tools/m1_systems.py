@@ -1,4 +1,6 @@
 """One private preparation per local system recipe."""
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -10,34 +12,68 @@ import devdsk
 import evaluations
 import linux_hosts
 from diagnostics import detail, record, step
-from m1_common import Failure, emit, require, validating_output
+from m1_common import Failure, emit, preserve, require, store_location, validating_output
 from prepare import validate_destination
 from test_synthetic import MARKER, tool
 
 
+@contextmanager
+def fixture_parent():
+    # This CLI owns its environment. Pass the fresh child, not this directory,
+    # to every stage. An interrupted run must block the next use of the lane.
+    lane = os.environ.get('ENV_CONFIG_FIXTURE_DIR')
+    if lane is not None:
+        os.environ['TMPDIR'] = lane
+    parent = validate_destination(os.environ.get('TMPDIR', '') + '/store').parent
+    store_location(parent)
+    if lane is None:
+        yield parent
+        return
+    require(not parent.is_relative_to(Path.cwd()), 'fixture directory inside checkout')
+    fd = os.open(parent, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(os.path.samestat(os.fstat(fd), parent.lstat()) and not os.listdir(fd),
+                'review retained fixture before reuse')
+        yield parent
+        require(os.path.samestat(os.fstat(fd), parent.lstat()) and not os.listdir(parent),
+                'incomplete fixture release')
+    finally:
+        os.close(fd)
+
+
 def check(mode):
     try:
-        with step('preflight'):
-            return _check(mode)
+        with step('preflight'), preserve(fixture_parent()) as parent:
+            data = _check(mode, parent)
+        with step('output'):
+            emit(data)
+        return mode
     except evaluations.PublicFailure:
         raise
     except Exception as error:
         raise Failure(f'{mode} {record(detail(error))}') from None
 
 
-def _check(mode):
+def _check(mode, parent):
     require(sys.platform == 'linux' and os.uname().machine == 'x86_64'
             and os.getuid() == os.geteuid() != 0, 'need non-root x86_64 Linux')
-    parent = validate_destination(os.environ.get('TMPDIR', '') + '/store').parent
     capacity = os.statvfs(parent)
     require(capacity.f_bavail * capacity.f_frsize >= 6 * 1024**3 and
             (not capacity.f_files or capacity.f_favail >= 700000), 'insufficient scratch space')
     if mode != 'evaluation':
         require(not os.stat(tool('bwrap')).st_mode & (stat.S_ISUID | stat.S_ISGID), 'need rootless bwrap')
     evaluations.subreaper()
+    keep = os.environ.get('KEEP_TEST_ARTIFACTS', '0') if 'ENV_CONFIG_FIXTURE_DIR' in os.environ else '0'
+    require(keep in ('0', '1'), 'bad KEEP_TEST_ARTIFACTS')
     work = Path(tempfile.mkdtemp(prefix='systems.', dir=parent))
     try:
         before = work.lstat()
+    except OSError:
+        emit('check retained scratch (systems.*)\n', 2)
+        raise
+    released = False
+    try:
         os.environ['TMPDIR'] = str(work)
         store = work / 'store'
         with step('schema'):
@@ -65,14 +101,26 @@ def _check(mode):
                 out = (json.loads(line)['output'] + '\n').encode()
                 require(hosts == linux_hosts.report(line, out), 'incomplete Linux integration')
             data += hosts
-        with step('cleanup'):
-            evaluations.cleanup(work, before)
-    except BaseException:
-        try:
-            emit('check retained scratch (systems.*)\n', 2)
-        except (Failure, OSError):
-            pass
+    except Failure as error:
+        # Only the dedicated lane opts into failure teardown. Never retry a
+        # failed cleanup, or release an interrupted or ambiguous run.
+        if ('ENV_CONFIG_FIXTURE_DIR' in os.environ and keep == '0' and error.operation != 'cleanup'
+                and error.reason in ('exit', 'stderr', 'invalid')):
+            try:
+                evaluations.cleanup(work, before)
+                released = True
+            except Exception:
+                pass  # Keep the original stage diagnostic even if teardown fails.
         raise
-    with step('output'):
-        emit(data)
-    return mode
+    else:
+        with step('cleanup'):
+            require(keep == '0', 'retention requested')
+            evaluations.cleanup(work, before)
+            released = True
+    finally:
+        if not released:
+            try:
+                emit('check retained scratch (systems.*)\n', 2)
+            except (Failure, OSError):
+                pass
+    return data

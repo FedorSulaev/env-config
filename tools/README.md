@@ -240,6 +240,12 @@ Merging a pin is not permission to activate it.
 
 ## Prepare a disposable public store (Linux)
 
+Prefer the [system recipes](#local-system-recipes-non-root-x86_64-linux):
+they own teardown. Standalone preparation and evaluation are for callers
+that manage the store's entire lifetime. Both refuse `cache/scratch` trees:
+Hermes' independent age-based cleaner cannot safely retire Nix stores.
+Use a private, unswept `TMPDIR` for the offline fixture tests too.
+
 Apply the lock check and trust requirements above **before either command**.
 Use warm launcher tools, no credentials or credential descriptors, and an
 absolute `TMPDIR` you own (mode 0700, several GiB free). Use a stable, private
@@ -416,6 +422,32 @@ users exited, especially after failures or timeouts. Never use host GC.
 
 ## Local system recipes (non-root x86_64 Linux)
 
+**For Hermes or another swept workspace**, set `ENV_CONFIG_FIXTURE_DIR` for
+the recipe to an existing empty, user-owned mode 0700 directory on a local
+filesystem, outside checkouts, job workspaces, scheduled cleanup and caches.
+Use the same directory for all participating runs. No other writers, mount
+aliases or external consumers; require trusted ancestors and working `flock`.
+Bootstrap files may stay in `TMPDIR`. Example with an approved directory:
+
+```sh
+ENV_CONFIG_FIXTURE_DIR="$fixture_dir" ./tools/run just check
+```
+
+The system stage locks that directory without waiting, refuses any leftover
+entry and creates one private `systems.*` child. Only that child is removed,
+after the last consumer exits, including on ordinary validation failures.
+Teardown checks for descendants, root identity and mounts, makes directories
+writable without following symlinks, then verifies removal. The original
+validation failure remains a failure. A busy directory, interruption, unsafe
+teardown or `KEEP_TEST_ARTIFACTS=1` can leave a retained run and a nonzero
+result. Stop and investigate; do not rotate directories, retry automatically
+or let a scheduled job reclaim it. A hard kill cannot guarantee teardown.
+The lock coordinates cooperating suites, not external processes.
+
+Without this setting the recipes still use private `TMPDIR` outside
+`cache/scratch` and retain failed runs for inspection as before. Standalone
+commands do not use `ENV_CONFIG_FIXTURE_DIR` or the recipe lock.
+
 Before launching, check the direct root lock as above. Use warm tools, a
 stable trusted checkout and PATH, no credentials or extra descriptors, and
 private absolute `TMPDIR` as for preparation. Allow 6 GiB free and 700,000
@@ -439,7 +471,8 @@ invalid or nonempty evidence, not proof of network access.
 `check` evaluates in copies before integration consumes the original.
 Require exit 0, empty stderr and the complete reports above. Allow ten minutes
 for preparation, thirty for evaluation and fifteen for integration. Success
-removes private scratch, including build outputs. On failure check `systems.*`;
+removes private scratch, including build outputs. On failure check the
+selected parent for `systems.*`;
 never reuse it. Confirm all users and mounts are gone before discarding it.
 Do not retry rate-limited downloads. For offline dispatch and failure tests,
 run `./tools/run python3 -I -B tools/test_systems.py`. These use temporary CLI
