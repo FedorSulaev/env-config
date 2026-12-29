@@ -25,10 +25,14 @@ in
       '')
     ];
     sops.secrets.restic_password = {
+      owner = "root";
       mode = "0400";
       path = "/run/secrets/restic_password";
     };
-    sops.secrets.restic_identity.mode = "0400";
+    sops.secrets.restic_identity = {
+      owner = "root";
+      mode = "0400";
+    };
     services.restic.backups.stonebark = {
       repository = "/srv/storage/backups/stonebark";
       passwordFile = config.sops.secrets.restic_password.path;
@@ -44,7 +48,8 @@ in
       timerConfig =
         if cfg.nightly then
           {
-            OnCalendar = "*-*-* 03:15:00";
+            # Outside the Nextcloud maintenance window in both Bucharest offsets.
+            OnCalendar = "*-*-* 06:17:00";
             Persistent = false;
           }
         else

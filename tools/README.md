@@ -361,8 +361,8 @@ for `breezora`, `x86_64-linux` otherwise).
   A successful unit can also mean a skip: stopped/transitioning, maintenance,
   upgrade pending or busy. Investigate failures or a stale timestamp privately.
 
-  [Backups](../hosts/stonebark/restic.md) stay off by default. If enabled,
-  preparation waits for the entire tick within its existing 15-minute timeout;
+  Stonebark schedules [backups](../hosts/stonebark/restic.md) at 06:17 local.
+  Preparation waits for the entire tick within its existing 15-minute timeout;
   ticks skip while it holds the lock on `/var/lib/nextcloud`. Drain other
   writers separately.
 

@@ -67,11 +67,26 @@ assert builtins.elem target [
       source = checked.nixpkgs.outPath;
       system = "x86_64-linux";
     };
-    manual =
+    withBackup =
+      enable:
       (outputs.nixosConfigurations.stonebark.extendModules {
-        modules = [ { services.stonebarkBackup.enable = true; } ];
+        modules = [
+          ({ lib, ... }: {
+            services.stonebarkBackup.enable = lib.mkForce enable;
+            services.stonebarkBackup.nightly = lib.mkForce false;
+          })
+        ];
       }).config;
-    backup = manual.services.restic.backups.stonebark;
+    disabled = withBackup false;
+    manual = withBackup true;
+    backup = stone.services.restic.backups.stonebark;
+    backupTimer = stone.systemd.timers.restic-backups-stonebark;
+    privateKey =
+      name:
+      let
+        key = stone.sops.secrets.${name};
+      in
+      key.mode == "0400" && key.owner == "root" && key.path == "/run/secrets/${name}";
     cron = stone.systemd.services.nextcloud-cron;
     timer = stone.systemd.timers.nextcloud-cron;
     gatus = stone.services.gatus;
@@ -189,14 +204,21 @@ assert builtins.elem target [
       && cron.serviceConfig.Type == "oneshot"
       && builtins.elem "podman-nextcloud.service" cron.after
       && !(builtins.elem "podman-nextcloud.service" (cron.wants ++ cron.requires))
-      && !stone.services.stonebarkBackup.enable
-      && !(stone.services.restic.backups ? stonebark)
-      && !(stone.sops.secrets ? restic_password)
-      && !(stone.sops.secrets ? restic_identity)
-      && !(stone.systemd.services ? restic-backups-stonebark)
-      && !(stone.systemd.timers ? restic-backups-stonebark)
+      && !(disabled.services.restic.backups ? stonebark)
+      && !(disabled.sops.secrets ? restic_password)
+      && !(disabled.sops.secrets ? restic_identity)
+      && !(disabled.systemd.services ? restic-backups-stonebark)
+      && !(disabled.systemd.timers ? restic-backups-stonebark)
+      && manual.systemd.services ? restic-backups-stonebark
       && !(manual.systemd.timers ? restic-backups-stonebark)
-      && builtins.all (name: builtins.hasAttr name manual.systemd.services) [
+      && stone.services.stonebarkBackup.enable
+      && stone.services.stonebarkBackup.nightly
+      && stone.time.timeZone == "Europe/Bucharest"
+      && builtins.elem "timers.target" backupTimer.wantedBy
+      && backupTimer.timerConfig.OnCalendar == "*-*-* 06:17:00"
+      && !backupTimer.timerConfig.Persistent
+      && stone.systemd.services.restic-backups-stonebark.wantedBy == [ ]
+      && builtins.all (name: builtins.hasAttr name stone.systemd.services) [
         "podman-actualBudget"
         "podman-nextcloud"
         "podman-nextcloud-db"
@@ -207,7 +229,9 @@ assert builtins.elem target [
       && !backup.initialize
       && backup.pruneOpts == [ ]
       && backup.passwordFile == "/run/secrets/restic_password"
-      && manual.sops.secrets.restic_identity.path == "/run/secrets/restic_identity"
+      && backup.repository == "/srv/storage/backups/stonebark"
+      && privateKey "restic_password"
+      && privateKey "restic_identity"
       && gatus.enable
       && gatus.settings.web.address == "127.0.0.1"
       && !(builtins.elem gatus.settings.web.port stone.networking.firewall.allowedTCPPorts)

@@ -84,6 +84,10 @@ in
         ../hosts/stonebark/validation.nix
         inputs.home-manager.nixosModules.home-manager
         {
+          services.stonebarkBackup = {
+            enable = true;
+            nightly = true;
+          };
           home-manager = {
             extraSpecialArgs = { inherit inputs; };
             useGlobalPkgs = true;
