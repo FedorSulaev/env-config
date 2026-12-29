@@ -351,7 +351,8 @@ for `breezora`, `x86_64-linux` otherwise).
   start timeout for the whole oneshot. These deadlines bound the host clients,
   not PHP inside the container. The first successful CLI `cron.php`
   run as `www-data` automatically selects Cron; no configuration script is
-  needed. Leave `maintenance_window_start` to a separate owner decision.
+  needed. See [Nextcloud rollout gates](../hosts/stonebark/nextcloud.md)
+  for the maintenance window, phone region and HTTPS policy before activation.
   After activation, inspect `systemctl list-timers nextcloud-cron.timer` and
   `journalctl -u nextcloud-cron.service` locally. Confirm Cron in Administration
   settings and verify the last-run timestamp advances on **two** successive

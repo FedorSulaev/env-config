@@ -368,6 +368,20 @@ class DevDsk(unittest.TestCase):
                                 '-I', f'src={src}', '--expr', expression, source=src)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'true\n', b''))
 
+    def test_stonebark_nextcloud_existing_installation(self):
+        self.check_stonebark('''
+          let
+            guard = stone.systemd.services.podman-nextcloud.unitConfig or {};
+            html = "/var/lib/nextcloud/html";
+            target = "${html}/config/stonebark.config.php";
+          in
+          assert (guard.AssertFileNotEmpty or []) == [
+            "${html}/version.php" "${html}/config/config.php" "!${target}"
+          ];
+          assert guard.AssertPathIsSymbolicLink == [ "!${html}" "!${html}/config" "!${target}" ];
+          true
+        ''')
+
     def test_stonebark_nextcloud_cron(self):
         self.check_stonebark('''
           let
@@ -461,8 +475,17 @@ class DevDsk(unittest.TestCase):
               };
             });
             app = change "nextcloud";
+            html = "/var/lib/nextcloud/html:/var/www/html";
+            fragment = builtins.elemAt nextcloud.volumes 1;
+            replace = old: new: app { volumes = [ html (builtins.replaceStrings [ old ] [ new ] fragment) ]; };
           in
           assert check v;
+          assert !(app { volumes = [ html ]; });
+          assert !(app { volumes = [ fragment ]; });
+          assert !(replace ":ro" ":rw");
+          assert !(replace "stonebark.config.php:ro" "config.php:ro");
+          assert !(change "nextcloud-db" { volumes = nextcloud.volumes; });
+          assert !(change "nextcloud-redis" { volumes = [ fragment ]; });
           assert !(change "actualBudget" { ports = [ "18081:5006" ]; });
           assert !(app { ports = [ "18082:80" ]; });
           assert !(app { ports = nextcloud.ports ++ [ "[::]:18082:80" ]; });
@@ -524,6 +547,12 @@ class DevDsk(unittest.TestCase):
           in
           assert services nginx v;
           assert !(change files { forceSSL = false; });
+          assert !(change files { extraConfig = ""; });
+          assert !(change budget { inherit (hosts.${files}) extraConfig; });
+          assert !(at files "= /.well-known/caldav" { extraConfig = "add_header X-Test 1;"; });
+          assert builtins.all (bad: !(change files {
+            extraConfig = builtins.replaceStrings [ "15552000" ] [ bad ] hosts.${files}.extraConfig;
+          })) [ "0" "15552000; includeSubDomains" "15552000; preload" ];
           assert !(at files "= /.well-known/caldav" { return = "301 http://$server_name/remote.php/dav/"; });
           assert !(at files "= /.well-known/carddav" { return = "301 https://$server_name/"; });
           assert !(change files { locations = builtins.removeAttrs hosts.${files}.locations [ "= /.well-known/carddav" ]; });

@@ -19,6 +19,13 @@ let
       throw "Stonebark: expected an IPv4 loopback endpoint with a valid TCP port";
   actualBackend = loopbackTarget riverfall.actual.target;
   nextcloudBackend = loopbackTarget riverfall.nextcloud.target;
+  nextcloudDefaults = builtins.toFile "stonebark.config.php" ''
+    <?php
+    $CONFIG = [
+        'maintenance_window_start' => 22,
+        'default_phone_region' => 'RO',
+    ];
+  '';
 in
 {
   imports = [
@@ -136,6 +143,11 @@ in
         "${config.hostSpec.networking.dns.riverfall.nextcloud.domain}" = {
           enableACME = true;
           forceSSL = true;
+          # forceSSL renders the HTTP redirect separately. Cover local DAV and errors too.
+          extraConfig = ''
+            proxy_hide_header Strict-Transport-Security;
+            add_header Strict-Transport-Security "max-age=15552000" always;
+          '';
           locations = {
             # Apache sees an HTTP upstream; keep DAV discovery on HTTPS at the edge.
             "= /.well-known/caldav".return = "301 https://$server_name/remote.php/dav/";
@@ -306,6 +318,20 @@ in
       };
     };
     services = {
+      # A nested bind would make an empty config/ look initialized to the entrypoint.
+      # Refuse bootstrap or masking existing content; allow an empty mount stub.
+      podman-nextcloud.unitConfig = {
+        AssertFileNotEmpty = [
+          "/var/lib/nextcloud/html/version.php"
+          "/var/lib/nextcloud/html/config/config.php"
+          "!/var/lib/nextcloud/html/config/stonebark.config.php"
+        ];
+        AssertPathIsSymbolicLink = [
+          "!/var/lib/nextcloud/html"
+          "!/var/lib/nextcloud/html/config"
+          "!/var/lib/nextcloud/html/config/stonebark.config.php"
+        ];
+      };
       update-ddns = {
         description = "DDNS Update";
         wantedBy = [ "multi-user.target" ];
@@ -558,6 +584,7 @@ in
         ports = [ "${nextcloudBackend}:80" ];
         volumes = [
           "/var/lib/nextcloud/html:/var/www/html"
+          "${nextcloudDefaults}:/var/www/html/config/stonebark.config.php:ro"
         ];
       };
     };
