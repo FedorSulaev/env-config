@@ -49,8 +49,9 @@ country prefix). Check admin warnings, login, sync and two successful Cron ticks
 The five-minute cadence stays unchanged. Non-time-sensitive jobs are eligible
 from 22:00 UTC, nominally for four hours; [35.0.4](https://github.com/nextcloud/server/blob/v35.0.4/core/Service/CronService.php#L141-L161)
 also includes the 02:xx hour. This isn't maintenance mode or a hard stop.
-Optional [Restic](restic.md) at 03:15 local can overlap. Keep scheduling off
-until the existing lock, job duration and backup timeout have been tested.
+[Restic](restic.md) is scheduled at 06:17 Bucharest time (03:17 or 04:17 UTC),
+after these hours. Long jobs can still overlap. Backup preparation waits for
+the Cron lock within its 15-minute limit; check both units after the first run.
 
 Verify exactly one `Strict-Transport-Security: max-age=15552000` over trusted
 HTTPS on normal responses, errors and both `/.well-known/{caldav,carddav}`

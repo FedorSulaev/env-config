@@ -90,6 +90,8 @@ assert require (
     ddns_env = "INERT";
     nextcloud_env = "INERT";
     homebox_pepper = "INERT";
+    restic_password = "INERT";
+    restic_identity = "INERT";
     hermes_env = "INERT";
   }
 ) "invalid synthetic SOPS";

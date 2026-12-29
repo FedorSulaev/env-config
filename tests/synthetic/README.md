@@ -33,7 +33,7 @@ a sandbox. Keep it out of deployment paths.
 | `breezora` | `hosts/breezora/breezora.nix` hostSpec, not independent Darwin account literals. |
 | `iso`, `github`, `networking.ports.tcp.ssh` | `hosts/iso/iso.nix` and `common/users/user-primary.nix`; `iso` and `isouser` select a public filename. No module import or separate key read. |
 | `networking.hosts.stonebark`, `networking.dns` | Stonebark networkd, extraHosts, ACME, Nginx and Hermes/Homebox URLs; TEST-NET-1, `.invalid`, scheme-free targets. Homebox needs only `riverfall.homebox.domain`. |
-| `outPath`, `sops/test-node.enc.yaml` | Stonebark SOPS file, three environment entries and the Homebox pepper. Inert JSON, not encrypted. |
+| `outPath`, `sops/test-node.enc.yaml` | Stonebark SOPS file, three environment entries, Homebox pepper and both Restic entries. Inert JSON, not encrypted. |
 | `hermes` | `hosts/stonebark/hermes.nix` merges common and profile settings, reads soul plus policy and uses metadata and tool lists. No grants. |
 
 Schema only: no private parity claim, system evaluation, build or runtime test.

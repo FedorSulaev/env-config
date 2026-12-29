@@ -108,6 +108,10 @@ pkgs.testers.runNixOSTest {
     pg = "runuser -u postgres -- "
     machine.succeed(pg + "psql -d nextcloud -c 'CREATE TABLE probe AS SELECT 42 AS n'")
     machine.succeed("systemctl is-active restic-backups-stonebark.timer")
+    machine.succeed("systemctl cat restic-backups-stonebark.timer | grep -Fx 'OnCalendar=*-*-* 06:17:00'")
+    machine.succeed("test $(systemctl show -p Persistent --value restic-backups-stonebark.timer) = no")
+    # Do not let the wall clock trigger a second backup during fault injection.
+    machine.succeed("systemctl stop restic-backups-stonebark.timer")
     machine.fail("systemctl start restic-backups-stonebark.service")
     machine.succeed("test ! -e /srv/storage/backups")
     repo = "/srv/storage/backups/stonebark"
