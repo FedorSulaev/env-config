@@ -15,7 +15,7 @@ import tempfile
 sys.path.insert(0, 'tools')
 import sources
 from diagnostics import abort, step
-from m1_common import Failure, capture, preserve, regular, require, validating_output
+from m1_common import Failure, capture, preserve, regular, require, store_location, validating_output
 
 
 def validate_destination(name):
@@ -33,6 +33,7 @@ def validate_destination(name):
 
 def destination(name):
     store = validate_destination(name)
+    store_location(store)
     store.mkdir(mode=0o700)
     return store
 

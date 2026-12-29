@@ -1,4 +1,5 @@
 """Exercise the recipes offline, replacing only the expensive CLI entry points."""
+import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -103,6 +104,79 @@ class Systems(unittest.TestCase):
             seen.add(roots[0])
             self.assertFalse(Path(roots[0]).exists())
             log.unlink()
+
+    def test_private_fixture_directory(self):
+        lane = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        swept = self.repo / 'cache/scratch/session'
+        swept.mkdir(parents=True, mode=0o700)
+        self.env.update(TMPDIR=str(swept))
+        self.assertNotEqual(self.just('evaluation').returncode, 0)
+        self.assertFalse((self.repo / 'log').exists())
+        self.env['ENV_CONFIG_FIXTURE_DIR'] = str(lane)
+        fd = os.open(lane, os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.assertNotEqual(self.just('evaluation').returncode, 0)
+        finally:
+            os.close(fd)
+        sentinel = lane / 'existing'
+        sentinel.touch()
+        self.assertNotEqual(self.just('evaluation').returncode, 0)
+        self.assertFalse((self.repo / 'log').exists())
+        sentinel.unlink()
+        result = self.just('evaluation')
+        self.assertEqual((result.returncode, result.stderr, result.stdout), (0, b'', self.data))
+        for line in (self.repo / 'log').read_text().splitlines():
+            self.assertEqual(Path(line.split()[1]).parent, lane)
+        self.assertEqual(os.listdir(lane), [])
+        self.assertEqual(os.listdir(swept), [])
+
+    def test_teardown_on_validation_failure(self):
+        lane = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env['ENV_CONFIG_FIXTURE_DIR'] = str(lane)
+        path = self.repo / 'tools/linux_hosts.py'
+        path.write_text(path.read_text().replace("if stage == 'linux_hosts':", """if stage == 'linux_hosts':
+                pin = store / 'nix/store/pin'
+                pin.mkdir()
+                (pin / 'link').symlink_to(Path.cwd())
+                (pin / 'file').touch(mode=0o444)
+                pin.chmod(0o555)
+                sys.exit(73)""", 1))
+        result = self.just('linux-integration')
+        self.assertEqual((result.returncode, result.stdout), (1, b''))
+        self.assertIn(b'M1D1 - linux_hosts exit -', result.stderr)
+        self.assertNotIn(b'retained', result.stderr)
+        self.assertEqual(os.listdir(lane), [])
+        self.assertTrue(path.is_file())
+        self.env['KEEP_TEST_ARTIFACTS'] = '1'
+        self.assertNotEqual(self.just('evaluation').returncode, 0)
+        retained, = lane.glob('systems.*')
+        self.assertTrue((retained / 'store/.fixture-store').exists())
+        del self.env['KEEP_TEST_ARTIFACTS']
+        self.assertNotEqual(self.just('evaluation').returncode, 0)
+        self.assertTrue(retained.is_dir())
+
+    def test_lane_retains_on_uncertainty(self):
+        stage = self.repo / 'tools/linux_hosts.py'
+        source = stage.read_text()
+        for fault, reason in [('os.kill(os.getpid(), 15)', 'signal'), ('sys.exit(73)', 'exit')]:
+            lane = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            self.env['ENV_CONFIG_FIXTURE_DIR'] = str(lane)
+            stage.write_text(source.replace('sys.exit(0)', fault, 1))
+            if reason == 'exit':
+                path = self.repo / 'tools/m1_systems.py'
+                path.write_text(path.read_text() + '''
+def fail_cleanup(*args):
+    raise PermissionError('CANARY')
+evaluations.cleanup = fail_cleanup
+''')
+            result = self.just('linux-integration')
+            self.assertEqual((result.returncode, result.stdout), (1, b''))
+            self.assertIn(f'M1D1 - linux_hosts {reason} -'.encode(), result.stderr)
+            self.assertIn(b'check retained scratch', result.stderr)
+            self.assertNotIn(b'CANARY', result.stderr)
+            retained, = lane.glob('systems.*')
+            self.assertTrue((retained / 'store/.fixture-store').exists())
 
     def test_check_stops_before_preparation_on_invalid_workflow(self):
         (self.repo / WORKFLOW).write_text('on: [')

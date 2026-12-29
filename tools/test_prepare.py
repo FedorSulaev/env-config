@@ -219,6 +219,20 @@ class Prepare(unittest.TestCase):
             self.connect.assert_not_called()
             self.assertFalse((self.store / '.fixture-store').exists())
 
+    def test_no_store_at_swept_scratch_root(self):
+        cache = self.root / 'cache'
+        cache.mkdir(mode=0o700)
+        with patch.dict(os.environ, TMPDIR=str(cache)), self.assertRaises(Failure):
+            prepare.destination(str(cache / 'scratch'))
+        self.assertEqual(os.listdir(cache), [])
+
+    def test_no_store_in_swept_scratch(self):
+        swept = self.root / 'cache/scratch/job'
+        swept.mkdir(parents=True, mode=0o700)
+        with patch.dict(os.environ, TMPDIR=str(swept)), self.assertRaises(Failure):
+            prepare.destination(str(swept / 'store'))
+        self.assertEqual(os.listdir(swept), [])
+
     def test_destination(self):
         existing = self.root / 'existing'
         existing.mkdir()

@@ -50,6 +50,20 @@ class Evaluations(unittest.TestCase):
         self.lines.append(f'{{"drvPath":"{path}","system":"{system}","target":"{target}"}}\n'.encode())
         return self.lines[-1]
 
+    def test_no_consumer_at_swept_scratch_root(self):
+        cache = self.root / 'cache'
+        cache.mkdir(mode=0o700)
+        self.store.rename(cache / 'scratch')
+        with patch.dict(os.environ, TMPDIR=str(cache)), self.assertRaises(e.Failure):
+            e.devdsk.prepared(str(cache / 'scratch'))
+
+    def test_no_consumers_in_swept_scratch(self):
+        swept = self.root / 'cache/scratch/job'
+        swept.mkdir(parents=True, mode=0o700)
+        self.store.rename(swept / 'prepared')
+        with patch.dict(os.environ, TMPDIR=str(swept)), self.assertRaises(e.Failure):
+            e.devdsk.prepared(str(swept / 'prepared'))
+
     def test_views(self):
         def sequential(*args, **kwargs):
             self.assertEqual(len(list(self.root.iterdir())), 1 if args[0] == 'test_synthetic' else 2)

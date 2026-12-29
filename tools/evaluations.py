@@ -57,7 +57,8 @@ def idle():
         os.waitpid(-1, os.WNOHANG)
     except ChildProcessError:
         return
-    raise Failure('unexpected descendant')
+    # An ambiguous process census must never look like a validation rejection.
+    raise Failure('unexpected descendant', reason='unknown')
 
 
 def writable_dirs(path):
