@@ -497,15 +497,19 @@ class DevDsk(unittest.TestCase):
             change = name: attrs: services (nginx // {
               virtualHosts = hosts // { ${name} = hosts.${name} // attrs; };
             }) v;
-            location = name: attrs: change name {
-              locations = hosts.${name}.locations // { "/" = hosts.${name}.locations."/" // attrs; };
+            at = name: path: attrs: change name {
+              locations = hosts.${name}.locations // { ${path} = hosts.${name}.locations.${path} // attrs; };
             };
+            location = name: at name "/";
             replace = name: old: new: location name {
               extraConfig = builtins.replaceStrings [ old ] [ new ] hosts.${name}.locations."/".extraConfig;
             };
           in
           assert services nginx v;
           assert !(change files { forceSSL = false; });
+          assert !(at files "= /.well-known/caldav" { return = "301 http://$server_name/remote.php/dav/"; });
+          assert !(at files "= /.well-known/carddav" { return = "301 https://$server_name/"; });
+          assert !(change files { locations = builtins.removeAttrs hosts.${files}.locations [ "= /.well-known/carddav" ]; });
           assert !(change budget { enableACME = false; });
           assert !(location budget { proxyWebsockets = false; });
           assert !(location files { proxyPass = "http://127.0.0.1:18081"; });
