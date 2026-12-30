@@ -282,6 +282,49 @@ reuse on failure or treat the marker as protection against later changes.
 Discard only your own scratch after confirming ownership and that all users
 have exited. The command does not clean up, including on failure.
 
+### Optional local archive reuse
+
+For repeated local preparations only, use an existing dedicated directory you
+own (0700, stable trusted ancestors, same path rules as scratch, no aliases,
+bind mounts or other writers). Keep it separate from the checkout, `TMPDIR`,
+the entire `ENV_CONFIG_FIXTURE_DIR` and **all** disposable or swept trees.
+`cache/scratch` paths are refused. Use a local filesystem supporting `flock`,
+hard links and directory sync. The tool neither creates nor prunes this directory.
+
+```sh
+./tools/run python3 -I -B tools/test_archive_cache.py -v  # fake HTTP, tiny real Nix imports
+# Choose a recipe (also evaluation or linux-integration) or manage a store yourself:
+ENV_CONFIG_FIXTURE_DIR="$fixture_dir" ./tools/run just --set archive_cache /absolute/private/cache check
+./tools/run python3 -I -B tools/prepare.py "$TMPDIR/store" --archive-cache /absolute/private/cache
+```
+
+Only an explicit `just` override (default `off`, not an environment variable)
+passes `--archive-cache` to preparation. No other stage gets that option.
+Ordinary preparation and CI remain uncached. A warm cache removes archive
+requests, not the need for the signed Linux build dependencies or launcher tools.
+
+A previous Nix store can contain mutable state and unrelated paths.
+Instead, keep only compressed public archives keyed by repository, revision,
+NAR hash and fixed path. A changed pin misses independently. On a hit, check
+the compressed SHA-256 during the private copy; it detects damage but grants
+no trust. Nix still unpacks with the expected hash in a fresh store and the
+same exact result, inventory and verification checks apply. Also check the
+physical inventory before marking a cached preparation complete.
+
+A single nonblocking directory lock serializes archive access. Each miss uses
+the same one-shot HTTPS request. Publish each file without replacement only
+after its Nix hash and path match. Earlier validated pins survive a later
+failure, **not** a reusable store. Stop on 429; no automatic retry or fallback.
+
+Allow up to 32 files and 1 GiB total compressed data, including pending data
+(256 MiB per archive), **in addition** to normal scratch requirements. Old
+pins count until retired. On contention stop; on corruption, unexpected files,
+`.pending`, storage failure or capacity exhaustion, stop and inspect offline.
+After confirming ownership and no users, set aside the entire directory and
+select a new empty one for a separately authorized run. Never repair in place
+or clear shared data. To roll back, omit the flag; no cache migration or host
+change is required.
+
 ## Evaluate DevDsk, Stonebark, the ISO or Breezora offline (x86_64 Linux)
 
 Use the same stable, credential-free checkout, private `TMPDIR` and **fresh**
@@ -523,8 +566,9 @@ inodes. The isolation and network requirements above still apply. Choose one:
 ./tools/run just check              # static, then both system gates in order
 ```
 
-Each invocation checks the isolated schema before downloading the 16 public
-pins once. `test_synthetic failed` reports only a fixed stage or `unknown`,
+Each invocation checks the isolated schema before preparing the 16 public
+pins once. All are downloaded unless you opt into [local archive reuse](#optional-local-archive-reuse).
+`test_synthetic failed` reports only a fixed stage or `unknown`,
 not child output. For `unshare -Ucn`, `namespace denied` (EPERM) and
 `namespace creation` refer to the combined namespace request. `uid mapping`,
 `setgroups` and `gid mapping` refer to current-ID setup via `/proc/self`;

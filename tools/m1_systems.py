@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 
+import archive_cache
 import devdsk
 import evaluations
 import linux_hosts
@@ -42,10 +43,15 @@ def fixture_parent():
         os.close(fd)
 
 
-def check(mode):
+def check(mode, cache):
     try:
+        bootstrap = os.environ.get('TMPDIR')
         with step('preflight'), preserve(fixture_parent()) as parent:
-            data = _check(mode, parent)
+            options = ()
+            if cache != 'off':
+                archive_cache.validate(cache, parent, Path(bootstrap).resolve(strict=True) if bootstrap else parent)
+                options = ('--archive-cache', cache)
+            data = _check(mode, parent, options)
         with step('output'):
             emit(data)
         return mode
@@ -55,7 +61,7 @@ def check(mode):
         raise Failure(f'{mode} {record(detail(error))}') from None
 
 
-def _check(mode, parent):
+def _check(mode, parent, options):
     require(sys.platform == 'linux' and os.uname().machine == 'x86_64'
             and os.getuid() == os.geteuid() != 0, 'need non-root x86_64 Linux')
     capacity = os.statvfs(parent)
@@ -81,7 +87,7 @@ def _check(mode, parent):
                 require(out == MARKER, 'incomplete schema test')
             evaluations.idle()
         with step('prepare'):
-            with validating_output(evaluations.child, 'prepare', store, root=work) as out:
+            with validating_output(evaluations.child, 'prepare', store, *options, root=work) as out:
                 require(out == b'', 'unexpected preparation output')
             evaluations.idle()
         with step('prepared'):

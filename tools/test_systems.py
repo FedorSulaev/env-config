@@ -23,16 +23,21 @@ if __name__ == '__main__':
     root = Path(os.environ['TMPDIR'])
     assert root == Path.home() and root.stat().st_mode & 0o777 == 0o700
     assert 'CANARY' not in os.environ
+    assert 'archive_cache' not in os.environ and 'ENV_CONFIG_ARCHIVE_CACHE' not in os.environ
     assert set(os.listdir('/proc/self/fd')) == set('0123')  # including listdir
     stage = Path(__file__).stem
     with open('log', 'a') as log:
         print(stage, root, file=log)
     store = root / 'store'
     if stage == 'test_synthetic':
+        assert not sys.argv[1:]
         assert not store.exists()
         print('"synthetic-v1"')
     else:
-        assert sys.argv[1:] == [str(store)]
+        args = [str(store)]
+        if stage == 'prepare' and Path('expected-cache').exists():
+            args.extend(['--archive-cache', Path('expected-cache').read_text()])
+        assert sys.argv[1:] == args
         if stage == 'prepare':
             (store / 'nix/store').mkdir(parents=True)
             db = store / 'nix/var/nix/db/db.sqlite'
@@ -104,6 +109,36 @@ class Systems(unittest.TestCase):
             seen.add(roots[0])
             self.assertFalse(Path(roots[0]).exists())
             log.unlink()
+
+    def test_cache_dispatch(self):
+        lane = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env.update(ENV_CONFIG_FIXTURE_DIR=str(lane), ENV_CONFIG_ARCHIVE_CACHE='/invalid',
+                        archive_cache='/invalid')
+        self.assertEqual(self.just('evaluation').returncode, 0)  # No ambient opt-in.
+        (self.repo / 'expected-cache').write_text(str(cache))
+        for mode in ('evaluation', 'linux-integration', 'check'):
+            result = self.just('--set', 'archive_cache', str(cache), mode)
+            self.assertEqual((result.returncode, result.stderr), (0, b''))
+            self.assertEqual(os.listdir(lane), [])
+            self.assertTrue(cache.is_dir())
+
+    def test_cache_preflight(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        lane, tmp = root / 'lane', root / 'tmp'
+        for path in (lane, tmp):
+            path.mkdir(mode=0o700)
+        self.env.update(ENV_CONFIG_FIXTURE_DIR=str(lane), TMPDIR=str(tmp))
+        for path in (lane, lane / 'inside', root, tmp / 'cache', self.repo / 'cache',
+                     root / 'cache/scratch/archive', '', "bad'$(touch CANARY)'"):
+            with self.subTest(path=path):
+                result = self.just('--set', 'archive_cache', str(path), 'evaluation')
+                self.assertEqual((result.returncode, result.stdout), (1, b''))
+                self.assertIn(b'M1D1 - preflight invalid -', result.stderr)
+                self.assertNotIn(b'CANARY', result.stderr)
+                self.assertFalse((self.repo / 'CANARY').exists())
+                self.assertFalse((self.repo / 'log').exists())
+                self.assertEqual(os.listdir(lane), [])
 
     def test_private_fixture_directory(self):
         lane = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -441,6 +476,36 @@ def run_process(*cmd, **kwargs):
                 self.assertEqual((result.returncode, result.stdout), (1, b''))
                 self.assertNotIn(b'CANARY', result.stderr)
                 self.assertIn(f'M1 failed: {mode} M1D1 {target} path-info {reason}\n'.encode(), result.stderr)
+
+    def test_cache_failure_teardown(self):
+        lane = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env['ENV_CONFIG_FIXTURE_DIR'] = str(lane)
+        path = self.repo / 'tools/prepare.py'
+        text = path.read_text().removeprefix(STAGE)
+        shutil.copy('flake.lock', self.repo)
+        path.write_text(text[:text.index('def download(')] + '''
+
+def download(*args):
+    with open('requests', 'a') as log:
+        print('GET', file=log)
+    raise Failure('archive HTTP 429')
+
+''' + text[text.index('def prepare('):])
+        pending = cache / '.pending'
+        pending.touch()
+        for expected in (b'M1D1 - download invalid -', b'archive HTTP 429'):
+            result = self.just('--set', 'archive_cache', str(cache), 'evaluation')
+            self.assertEqual((result.returncode, result.stdout), (1, b''))
+            self.assertIn(expected, result.stderr)
+            self.assertNotIn(os.fsencode(cache), result.stderr)
+            self.assertEqual(os.listdir(lane), [])
+            self.assertNotIn('evaluations', (self.repo / 'log').read_text())
+            if pending.exists():
+                self.assertFalse((self.repo / 'requests').exists())
+                pending.unlink()
+        self.assertEqual((self.repo / 'requests').read_text(), 'GET\n')
+        self.assertEqual(os.listdir(cache), [])
 
     def test_prepare_diagnostics(self):
         path = self.repo / 'tools/prepare.py'

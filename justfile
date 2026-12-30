@@ -26,17 +26,20 @@ shell-check:
 static: parse fmt-check lint shell-check
   @exec 3>&1; ok=$({{m1}} workflow 4>&1 >&3) && test "$ok" = workflow
 
+# Explicit local override only; never export the path to the subprocess environment.
+archive_cache := 'off'
+
 # Evaluate all four synthetic system outputs
 evaluation:
-  @exec 3>&1; ok=$({{m1}} evaluation 4>&1 >&3) && test "$ok" = evaluation
+  @exec 3>&1; ok=$({{m1}} evaluation {{quote(archive_cache)}} 4>&1 >&3) && test "$ok" = evaluation
 
 # Build and query the synthetic Stonebark hosts file
 linux-integration:
-  @exec 3>&1; ok=$({{m1}} linux-integration 4>&1 >&3) && test "$ok" = linux-integration
+  @exec 3>&1; ok=$({{m1}} linux-integration {{quote(archive_cache)}} 4>&1 >&3) && test "$ok" = linux-integration
 
 # Run static first, then both system gates from one fresh preparation
 check: static
-  @exec 3>&1; ok=$({{m1}} check 4>&1 >&3) && test "$ok" = check
+  @exec 3>&1; ok=$({{m1}} check {{quote(archive_cache)}} 4>&1 >&3) && test "$ok" = check
 
 update:
   nix flake update
