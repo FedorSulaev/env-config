@@ -4,6 +4,7 @@
   systemd.services.nextcloud-office = {
     description = "Configure Nextcloud Office with built-in Collabora CODE";
     wantedBy = [ "multi-user.target" ];
+    wants = [ "network-online.target" ];
     after = [
       "podman-nextcloud.service"
       "nginx.service"
