@@ -13,6 +13,7 @@ let
     $CONFIG = [
         'maintenance_window_start' => 22,
         'default_phone_region' => 'RO',
+        'overwrite.cli.url' => 'https://files.example.invalid',
     ];
   '';
   hosts = nginx.virtualHosts;
