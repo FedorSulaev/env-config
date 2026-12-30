@@ -58,6 +58,26 @@ HTTPS on normal responses, errors and both `/.well-known/{caldav,carddav}`
 301s to the same HTTPS host's `/remote.php/dav/`. Compare other headers,
 HTTP redirects (no HSTS) and unrelated hosts with baseline.
 
+## Nextcloud Office
+
+`nextcloud-office.service` enables [Nextcloud Office and built-in Collabora CODE](https://docs.nextcloud.com/server/stable/admin_manual/office/installation.html)
+on boot or when the unit is deployed. It uses Nextcloud's `occ` as `www-data`,
+the existing HTTPS hostname and the same lock as Cron and Restic. No second
+hostname, public port or external document service is needed. Nix declares
+the apps and endpoint; Nextcloud selects compatible App Store releases for
+missing apps. Installed versions persist and follow normal app updates.
+
+Before switching, record existing app states and Office settings. Resolve any
+competing editor (including ONLYOFFICE) first. The container needs App Store
+access for installation and must reach its own trusted HTTPS URL. Allow space
+for CODE extraction in the container's temporary directory. After switching,
+check `systemctl status nextcloud-office.service` and edit, save and reopen a
+document in Files. If setup fails, correct the cause and restart the unit.
+
+To roll back Office alone, revert its module and import first. Restore prior
+Office settings and disable only newly enabled apps with `occ app:disable`.
+The system generation does not revert Nextcloud's database or remove apps.
+
 ## Rollback with approval
 
 Serve `max-age=0` over **valid HTTPS** on the same host, still hiding upstream

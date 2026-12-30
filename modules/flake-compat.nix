@@ -79,6 +79,7 @@ in
         ../hosts/stonebark/gatus.nix
         ../hosts/stonebark/homebox.nix
         ../hosts/stonebark/nextcloud-cron.nix
+        ../hosts/stonebark/nextcloud-office.nix
         ../hosts/stonebark/restic.nix
         ../hosts/stonebark/hermes.nix
         ../hosts/stonebark/validation.nix
