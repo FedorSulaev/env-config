@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, 'tools')
+import archive_cache
 import sources
 from diagnostics import abort, step
 from m1_common import Failure, capture, preserve, regular, require, store_location, validating_output
@@ -31,8 +32,10 @@ def validate_destination(name):
     return store
 
 
-def destination(name):
+def destination(name, cache=None):
     store = validate_destination(name)
+    if cache is not None:
+        archive_cache.validate(cache, store.parent)
     store_location(store)
     store.mkdir(mode=0o700)
     return store
@@ -51,7 +54,7 @@ def download(node, archive):
                 require(response.status == 200, f'archive HTTP {response.status}')
                 length = response.length
                 while block := response.read(1024 * 1024):
-                    require(archive.tell() + len(block) <= 256 * 1024**2, 'archive too large')
+                    require(archive.tell() + len(block) <= archive_cache.MAX_ARCHIVE, 'archive too large')
                     archive.write(block)
                 require(archive.tell() and length in (None, archive.tell()), 'incomplete archive')
                 archive.flush()
@@ -59,9 +62,9 @@ def download(node, archive):
         signal.alarm(0)
 
 
-def prepare(name):
+def prepare(name, cache=None):
     with step('destination'):
-        store = destination(name)
+        store = destination(name, cache)
     with step('projection'):
         data = sources.project()
         require(hashlib.sha256(data).hexdigest() == sources.GRAPH, 'unexpected public graph')
@@ -77,11 +80,12 @@ def prepare(name):
                                  '--option', 'download-attempts', '1', '--offline', *args,
                                  env=dict(HOME=str(home), NIX_CONF_DIR=str(home), TMPDIR=str(home)))
 
-    for node in nodes:
-        with step('download'), preserve(tempfile.NamedTemporaryFile(dir=home, suffix='.tar.gz')) as archive:
-            download(node, archive)
-            with step('import'), nix('store', 'prefetch-file', '--json', '--name', 'source',
-                                     '--unpack', '--expected-hash', node['narHash'], Path(archive.name).as_uri()) as result:
+    with step('download'), preserve(archive_cache.session(cache)) as fd:
+        for node in nodes:
+            with preserve(tempfile.NamedTemporaryFile(dir=home, suffix='.tar.gz')) as archive, \
+                    preserve(archive_cache.acquire(fd, node, archive, download)), step('import'), \
+                    nix('store', 'prefetch-file', '--json', '--name', 'source', '--unpack',
+                        '--expected-hash', node['narHash'], Path(archive.name).as_uri()) as result:
                 expected = dict(hash=node['narHash'], storePath=node['path'])
                 require(result == (json.dumps(expected, separators=(',', ':')) + '\n').encode(),
                         'unexpected prefetch result')
@@ -99,6 +103,11 @@ def prepare(name):
     with step('verify-pins'), nix('--quiet', 'store', 'verify', '--all', '--no-trust') as out:
         require(not out, 'unexpected verification output')
 
+    if cache is not None:
+        from devdsk import inventory
+        with step('inventory'):
+            inventory(store, {n['path'] for n in nodes})
+
     # Never replace the final name. Two links do not count as completion.
     with step('marker'):
         pending = store / '.fixture-store.pending'
@@ -109,10 +118,11 @@ def prepare(name):
 
 if __name__ == '__main__':
     try:
-        require(len(sys.argv) == 2, 'usage: prepare.py NEW_ABSOLUTE_DIR')
+        require(len(sys.argv) == 2 or (len(sys.argv) == 4 and sys.argv[2] == '--archive-cache'),
+                'usage: prepare.py NEW_ABSOLUTE_DIR [--archive-cache ABSOLUTE_DIR]')
         # Don't let the projection fall back to a shared temporary directory.
         tempfile.tempdir = os.environ.get('TMPDIR')
-        prepare(sys.argv[1])
+        prepare(sys.argv[1], sys.argv[3] if len(sys.argv) == 4 else None)
     except Exception as error:
         if isinstance(error, Failure) and str(error) == 'archive HTTP 429':
             sys.exit('archive HTTP 429')
