@@ -22,11 +22,13 @@ an image upgrade, migration or unplanned [Cron transition](../../tools/README.md
   and rejects a nonempty target or symlinked mount paths. These checks don't
   validate the installation. Never bootstrap with this mount. Restore the
   complete volume first; recheck entrypoint behavior before changing images.
-- Record both previous values and their sources. Rule out competing definitions,
+- Record the previous values and their sources. Rule out competing definitions,
   including environment overrides in **both** web and CLI. [Nextcloud](https://github.com/nextcloud/server/blob/v35.0.4/lib/private/Config.php)
   reads `config.php`, then naturally sorted `*.config.php` (later wins), then
-  prefers `NC_` overrides. The store fragment is public, read-only and sets just
-  two values. No updater is added; Nextcloud itself can later persist merged
+  prefers `NC_` overrides. The read-only store fragment contains the HTTPS
+  hostname and two regional/scheduling defaults, never credentials. Verify the
+  container can reach that hostname over trusted HTTPS through Nginx.
+  No updater is added; Nextcloud itself can later persist merged
   values to `config.php` on other writes.
 - Validate trusted HTTPS on every client path, certificate renewal and recovery,
   and no HTTP-only use of this hostname on other ports. First complete a
@@ -41,8 +43,9 @@ Allow downtime for web container recreation and Nginx reload/restart. Quiesce
 writes, drain jobs and exclude concurrent backups. Follow the Cron procedure
 above; rule out competing schedulers. Verify the same writable HTML volume,
 only the additional file mounted read-only and readable as `www-data`, and no
-ownership changes. As that user in `/var/www/html`, run `php -d apc.enable_cli=1
-occ config:system:get KEY --output=json` separately for `maintenance_window_start`
+ownership changes. Run `nc-occ config:system:get KEY --output=json` separately
+for `overwrite.cli.url` (the same HTTPS origin as the Nextcloud virtual host,
+not container-local HTTP), `maintenance_window_start`
 (integer `22`) and `default_phone_region` (string `"RO"`, for numbers without a
 country prefix). Check admin warnings, login, sync and two successful Cron ticks.
 
@@ -57,6 +60,20 @@ Verify exactly one `Strict-Transport-Security: max-age=15552000` over trusted
 HTTPS on normal responses, errors and both `/.well-known/{caldav,carddav}`
 301s to the same HTTPS host's `/remote.php/dav/`. Compare other headers,
 HTTP redirects (no HSTS) and unrelated hosts with baseline.
+
+## Host CLI
+
+Use `nc-occ status` on Stonebark. It uses existing sudo permissions for rootful
+Podman and runs `occ` as `www-data` in the running Nextcloud container. It
+does not start the container, attach a terminal or coordinate with backups.
+Schedule mutating commands separately from Cron, Office setup and Restic.
+
+Check `nc-occ config:system:get overwrite.cli.url` and refresh Administration
+Overview. Nextcloud tries this URL first for its heartbeat check. If HSTS is
+still flagged, compare the container's HTTPS response with the browser's.
+To roll back just this CLI change, revert it and recreate the web container
+with the previous fragment. Verify the prior effective URL and check for a
+persisted override in `config.php`; leave Nginx and HSTS intact.
 
 ## Nextcloud Office
 

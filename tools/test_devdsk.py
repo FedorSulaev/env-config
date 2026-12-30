@@ -383,6 +383,24 @@ class DevDsk(unittest.TestCase):
           true
         ''')
 
+    def test_stonebark_nextcloud_cli_url(self):
+        self.check_stonebark('''
+          let
+            inherit (inputs.env-secrets.networking.dns) riverfall;
+            mount = domain: let
+              host = module {
+                dns.riverfall = riverfall // {
+                  nextcloud = riverfall.nextcloud // { inherit domain; };
+                };
+              };
+            in builtins.elemAt host.virtualisation.oci-containers.containers.nextcloud.volumes 1;
+          in
+          assert mount "cloud.example.invalid" != mount riverfall.nextcloud.domain;
+          assert builtins.all (bad: !(builtins.tryEval (mount bad)).success)
+            [ "" "bad'host" "cloud.example.invalid/path" "user@cloud.example.invalid" ];
+          true
+        ''')
+
     def test_stonebark_nextcloud_cron(self):
         self.check_stonebark('''
           let

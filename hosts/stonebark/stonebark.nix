@@ -19,11 +19,18 @@ let
       throw "Stonebark: expected an IPv4 loopback endpoint with a valid TCP port";
   actualBackend = loopbackTarget riverfall.actual.target;
   nextcloudBackend = loopbackTarget riverfall.nextcloud.target;
+  # Only interpolate a DNS name into the single-quoted PHP literal.
+  nextcloudDomain =
+    if builtins.match "[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*" riverfall.nextcloud.domain != null then
+      riverfall.nextcloud.domain
+    else
+      throw "Stonebark: expected a Nextcloud hostname";
   nextcloudDefaults = builtins.toFile "stonebark.config.php" ''
     <?php
     $CONFIG = [
         'maintenance_window_start' => 22,
         'default_phone_region' => 'RO',
+        'overwrite.cli.url' => 'https://${nextcloudDomain}',
     ];
   '';
 in
@@ -481,6 +488,11 @@ in
     jq
     ripgrep
     dig
+    (writeShellScriptBin "nc-occ" ''
+      exec ${config.security.wrapperDir}/sudo -- ${pkgs.podman}/bin/podman exec \
+        --user www-data --workdir /var/www/html nextcloud \
+        php -d apc.enable_cli=1 -d memory_limit=512M occ "$@"
+    '')
   ];
 
   programs = {

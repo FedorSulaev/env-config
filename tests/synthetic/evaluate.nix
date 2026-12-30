@@ -198,6 +198,7 @@ assert builtins.elem target [
           application/xhtml+xml=brave-browser.desktop;
         ''
       && stone.services.nginx.enable
+      && builtins.any (pkg: pkg.name or null == "nc-occ") stone.environment.systemPackages
       && builtins.elem "timers.target" timer.wantedBy
       && timer.timerConfig.OnBootSec == "5min"
       && timer.timerConfig.OnUnitActiveSec == "5min"
