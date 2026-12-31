@@ -369,6 +369,15 @@ class DevDsk(unittest.TestCase):
                                 '-I', f'src={src}', '--expr', expression, source=src)
             self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'true\n', b''))
 
+    def test_stonebark_actual_stop(self):
+        self.check_stonebark('''
+          let actual = stone.systemd.services.podman-actualBudget.serviceConfig or {};
+          in
+          assert (actual.SuccessExitStatus or null) == "143";
+          assert (actual.RestartForceExitStatus or null) == "143";
+          true
+        ''')
+
     def test_stonebark_nextcloud_existing_installation(self):
         self.check_stonebark('''
           let

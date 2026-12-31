@@ -325,6 +325,13 @@ in
       };
     };
     services = {
+      # Actual's container reports SIGTERM as exit 143. Allow an explicit stop
+      # to reach inactive, but still recover from the same exit outside a stop.
+      podman-actualBudget.serviceConfig = {
+        SuccessExitStatus = "143";
+        RestartForceExitStatus = "143";
+      };
+
       # A nested bind would make an empty config/ look initialized to the entrypoint.
       # Refuse bootstrap or masking existing content; allow an empty mount stub.
       podman-nextcloud.unitConfig = {
