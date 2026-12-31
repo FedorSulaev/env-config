@@ -82,6 +82,7 @@ assert builtins.elem target [
     backup = stone.services.restic.backups.stonebark;
     backupTimer = stone.systemd.timers.restic-backups-stonebark;
     actualService = stone.systemd.services.podman-actualBudget.serviceConfig;
+    gateway = stone.systemd.services.hermes-agent;
     privateKey =
       name:
       let
@@ -246,9 +247,15 @@ assert builtins.elem target [
       && unit.AmbientCapabilities == ""
       && unit.CapabilityBoundingSet == ""
       && stone.services.hermes-agent.enable
+      && gateway.environment.HERMES_HOME == "/var/lib/hermes/.hermes"
+      && gateway.serviceConfig.Restart == "always"
+      && !(gateway.serviceConfig ? SuccessExitStatus)
+      &&
+        gateway.serviceConfig.ExecStop
+        == "${stone.services.hermes-agent.package.hermesVenv}/bin/python3 -IB -m gateway.systemd_stop_mark"
       && (
         (import ./stonebark-hermes.nix) checked.nixpkgs.lib checked.env-secrets.hermes
-        || throw "stonebark: unexpected Hermes plugin or profile policy"
+        || throw "stonebark: unexpected Hermes stop, plugin or profile policy"
       )
       && stone.virtualisation.podman.enable
       &&
