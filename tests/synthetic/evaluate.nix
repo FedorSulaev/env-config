@@ -81,6 +81,7 @@ assert builtins.elem target [
     manual = withBackup true;
     backup = stone.services.restic.backups.stonebark;
     backupTimer = stone.systemd.timers.restic-backups-stonebark;
+    actualService = stone.systemd.services.podman-actualBudget.serviceConfig;
     privateKey =
       name:
       let
@@ -205,6 +206,9 @@ assert builtins.elem target [
       && cron.serviceConfig.Type == "oneshot"
       && builtins.elem "podman-nextcloud.service" cron.after
       && !(builtins.elem "podman-nextcloud.service" (cron.wants ++ cron.requires))
+      && actualService.Restart == "on-failure"
+      && (actualService.SuccessExitStatus or null) == "143"
+      && (actualService.RestartForceExitStatus or null) == "143"
       && !(disabled.services.restic.backups ? stonebark)
       && !(disabled.sops.secrets ? restic_password)
       && !(disabled.sops.secrets ? restic_identity)
