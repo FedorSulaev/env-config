@@ -7,6 +7,7 @@ let
       inherit lib;
       inputs.env-secrets = { inherit hermes; };
       config.hostSpec.networking.dns.riverfall.hermes.domain = "agent.example.invalid";
+      config.services.hermes-agent.package.hermesVenv = "/fixture/hermes-env";
       pkgs.formats.yaml = _: { generate = _: settings: settings; };
     };
   render = hermes: (moduleFor hermes).services.hermes-agent;
@@ -21,10 +22,12 @@ let
     hermes: expected:
     let
       service = render hermes;
+      unit = (moduleFor hermes).systemd.services.hermes-agent.serviceConfig;
       primary = service.configFile;
       named = service.hermesHomeFiles."profiles/sample/config.yaml";
     in
-    primary.plugins == expected
+    (unit.ExecStop or null) == "/fixture/hermes-env/bin/python3 -IB -m gateway.systemd_stop_mark"
+    && primary.plugins == expected
     && named.plugins == expected
     &&
       primary.platform_toolsets == {

@@ -102,6 +102,11 @@ let
 
 in
 {
+  # Mark systemd's MAINPID before SIGTERM. Otherwise the gateway treats an
+  # intentional stop as a crash and backup preparation rejects the failed unit.
+  systemd.services.hermes-agent.serviceConfig.ExecStop =
+    "${config.services.hermes-agent.package.hermesVenv}/bin/python3 -IB -m gateway.systemd_stop_mark";
+
   # Routed Kanban checks use <assignee home>/gh, not the gateway's login.
   # Reuse the provisioned CLI directory without copying credentials or
   # replacing the profile's .env. Missing login must not prevent startup.
