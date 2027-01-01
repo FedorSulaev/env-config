@@ -14,6 +14,9 @@ let
         'maintenance_window_start' => 22,
         'default_phone_region' => 'RO',
         'overwrite.cli.url' => 'https://files.example.invalid',
+        'twofactor_enforced' => 'true',
+        'twofactor_enforced_groups' => null,
+        'twofactor_enforced_excluded_groups' => null,
     ];
   '';
   hosts = nginx.virtualHosts;

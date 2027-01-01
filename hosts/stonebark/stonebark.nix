@@ -25,12 +25,17 @@ let
       riverfall.nextcloud.domain
     else
       throw "Stonebark: expected a Nextcloud hostname";
+  # Nextcloud 35 compares against the string 'true'. Its recursive config merge
+  # keeps old group entries under []; null selects the provider's empty defaults.
   nextcloudDefaults = builtins.toFile "stonebark.config.php" ''
     <?php
     $CONFIG = [
         'maintenance_window_start' => 22,
         'default_phone_region' => 'RO',
         'overwrite.cli.url' => 'https://${nextcloudDomain}',
+        'twofactor_enforced' => 'true',
+        'twofactor_enforced_groups' => null,
+        'twofactor_enforced_excluded_groups' => null,
     ];
   '';
 in
