@@ -41,11 +41,15 @@
       done
 
       # Match Office's auto-setup policy: don't replace an external server.
-      current=$(occ config:app:get richdocuments wopi_url --default-value=)
-      case "$current" in
-        ""|"$NEXTCLOUD_URL/custom_apps/richdocumentscode/proxy.php?req="|"$NEXTCLOUD_URL/apps/richdocumentscode/proxy.php?req=") ;;
-        *) echo 'Another Office server is configured' >&2; exit 1 ;;
-      esac
+      check_server() {
+        local current
+        current=$(occ config:app:get richdocuments wopi_url --default-value=)
+        case "$current" in
+          ""|"$NEXTCLOUD_URL/custom_apps/richdocumentscode/proxy.php?req="|"$NEXTCLOUD_URL/apps/richdocumentscode/proxy.php?req=") ;;
+          *) echo 'Another Office server is configured' >&2; exit 1 ;;
+        esac
+      }
+      check_server
 
       # Nextcloud 35 downloads missing apps and skips those already enabled.
       occ app:enable richdocuments richdocumentscode --quiet || {
@@ -58,10 +62,31 @@
         *) echo 'Unexpected CODE installation path' >&2; exit 1 ;;
       esac
       url="$NEXTCLOUD_URL''${app#/var/www/html}/proxy.php?req="
-      occ richdocuments:activate-config --wopi-url="$url" --no-interaction --quiet || {
-        echo 'Office activation failed; check HTTPS reachability and CODE in Nextcloud' >&2
-        exit 1
-      }
+      # CLI readiness doesn't imply that the built-in CODE proxy is reachable yet.
+      max_attempts=10
+      for ((attempt=1; attempt<=max_attempts; attempt++)); do
+        if (( attempt > 1 )); then check_server; fi
+        # Never forward URLs, response bodies or exception details to the journal.
+        if output=$(occ richdocuments:activate-config --wopi-url="$url" --no-interaction --no-ansi 2>&1); then
+          echo "Office activation succeeded ($attempt/$max_attempts)" >&2
+          exit 0
+        else
+          rc=$?
+        fi
+        case "$output" in
+          *'Failed to fetch discovery endpoint'*) stage=discovery ;;
+          *'Failed to fetch capabilities endpoint'*) stage=capabilities ;;
+          *'Failed to determine public URL'*) stage='public URL' ;;
+          *) stage=activation ;;
+        esac
+        echo "Office $stage failed ($attempt/$max_attempts, exit $rc)" >&2
+        if (( rc != 1 || attempt == max_attempts )); then
+          echo 'Office activation stopped; check Podman, HTTPS reachability and built-in CODE' >&2
+          exit "$rc"
+        fi
+        echo 'Retrying Office activation in 10 seconds' >&2
+        sleep 10
+      done
     '';
   };
 }

@@ -138,7 +138,17 @@ competing editor (including ONLYOFFICE) first. The container needs App Store
 access for installation and must reach its own trusted HTTPS URL. Allow space
 for CODE extraction in the container's temporary directory. After switching,
 check `systemctl status nextcloud-office.service` and edit, save and reopen a
-document in Files. If setup fails, correct the cause and restart the unit.
+document in Files.
+
+The Nextcloud CLI can be ready before CODE responds over HTTPS. On exit 1
+from `richdocuments:activate-config`, the unit waits 10 seconds and checks
+for a different Office server before retrying just activation. It makes at
+most 10 attempts under the same lock (up to 90 seconds of waits plus command
+time, within the unit's 12-minute timeout). Other exit codes stop immediately.
+`journalctl -u nextcloud-office.service` reports attempts and the failure
+stage when recognized, not raw activation output. For persistent failures,
+check container HTTPS access, the Office admin page and CODE startup before
+retrying `nextcloud-office.service`. No full rebuild is needed for a retry.
 
 To roll back Office alone, revert its module and import first. Restore prior
 Office settings and disable only newly enabled apps with `occ app:disable`.
