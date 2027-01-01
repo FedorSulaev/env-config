@@ -75,6 +75,30 @@ To roll back just this CLI change, revert it and recreate the web container
 with the previous fragment. Verify the prior effective URL and check for a
 persisted override in `config.php`; leave Nginx and HSTS intact.
 
+## Outgoing system email
+
+Use a dedicated SMTP2GO user, with open and click tracking disabled (including
+for reset links). Verify the sending domain first. If it has no inbound mail,
+direct bounce notifications to a monitored address instead of the sender.
+
+In the encrypted Stonebark SOPS file, `nextcloud_smtp_env` is one multiline
+string containing exactly three unquoted `NAME=value` lines: `SMTP_NAME`,
+`SMTP_PASSWORD` and `MAIL_DOMAIN` (the verified domain, without `nextcloud@`).
+Do not use the shared `nextcloud_env`: PostgreSQL receives that file too.
+Check privately for duplicate keys and overrides. Confirm the persisted
+`config/smtp.config.php` matches the [image's SMTP fragment](https://github.com/nextcloud/docker/blob/d4b0e03ac41ab20b301cbe0377d34333def83434/35/apache/config/smtp.config.php);
+an existing installation may retain an older copy. Treat container metadata,
+configuration and backups as sensitive. Never print the credentials.
+
+Activation or credential rotation can restart the web container. Use the
+rollout gates above. Run `nc-occ config:system:get KEY` separately for
+`mail_smtphost`, `mail_smtpport` and `mail_smtpsecure`. Expect `mail.smtp2go.com`,
+`465` and `ssl` (implicit TLS), respectively. With approval, use
+**Administration → Basic settings → Send email**
+and verify receipt and sender. For rollback, revert the coupled pin and SMTP
+configuration together, recreate the web container and check for persisted
+mail settings. Revoke unused credentials at the provider.
+
 ## Nextcloud Office
 
 `nextcloud-office.service` enables [Nextcloud Office and built-in Collabora CODE](https://docs.nextcloud.com/server/stable/admin_manual/office/installation.html)

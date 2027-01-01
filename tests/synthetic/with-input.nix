@@ -89,6 +89,7 @@ assert require (
   builtins.fromJSON (builtins.readFile sopsFile) == {
     ddns_env = "INERT";
     nextcloud_env = "INERT";
+    nextcloud_smtp_env = "INERT";
     homebox_pepper = "INERT";
     restic_password = "INERT";
     restic_identity = "INERT";

@@ -349,6 +349,10 @@ class DevDsk(unittest.TestCase):
             inputs = (import <src/tests/synthetic/with-input.nix>) {} (i: i);
             module = networking: import <src/hosts/stonebark/stonebark.nix> {
               config.hostSpec.networking = networking;
+              config.sops.secrets = {
+                nextcloud_env.path = "/run/secrets/nextcloud_env";
+                nextcloud_smtp_env.path = "/run/secrets/nextcloud_smtp_env";
+              };
               inherit inputs;
               lib = {}; pkgs = {};
             };
@@ -375,6 +379,30 @@ class DevDsk(unittest.TestCase):
           in
           assert (actual.SuccessExitStatus or null) == "143";
           assert (actual.RestartForceExitStatus or null) == "143";
+          true
+        ''')
+
+    def test_stonebark_nextcloud_smtp(self):
+        self.check_stonebark('''
+          let
+            inherit (v.oci-containers) containers;
+            smtp = stone.sops.secrets.nextcloud_smtp_env or {};
+            db = "/run/secrets/nextcloud_env";
+            mail = "/run/secrets/nextcloud_smtp_env";
+          in
+          assert containers.nextcloud.environmentFiles == [ db mail ];
+          assert containers.nextcloud-db.environmentFiles == [ db ];
+          assert (smtp.restartUnits or []) == [ "podman-nextcloud.service" ];
+          assert containers.nextcloud.environment == {
+            POSTGRES_HOST = "nextcloud-db";
+            POSTGRES_DB = "nextcloud";
+            REDIS_HOST = "nextcloud-redis";
+            SMTP_HOST = "mail.smtp2go.com";
+            SMTP_PORT = "465";
+            SMTP_SECURE = "ssl";
+            SMTP_AUTHTYPE = "LOGIN";
+            MAIL_FROM_ADDRESS = "nextcloud";
+          };
           true
         ''')
 

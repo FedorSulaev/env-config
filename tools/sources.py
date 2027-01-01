@@ -15,7 +15,7 @@ from m1_common import Failure, emit, preserve, regular, require, run_process, st
 KEYS = ('nixpkgs_4 flake-parts nixpkgs-lib home-manager_2 nix-darwin disko NixVirt '
         'hardware sops-nix hermes-agent flake-parts_2 home-manager nixpkgs_3 '
         'pyproject-build-systems pyproject-nix uv2nix').split()
-LOCK = 'd1e2169d04b81bcceccb877f4c1901f55b80da1f17e3f934de77db7674dea7c9'
+LOCK = '448c64034af440bf2f616966a18a9ddbc74aa8086e6a4bdfae7472e7c6a67184'
 GRAPH = 'a26fe0783b414e312c90ebbbc02c9037753b4595fee42485518cdc86a7204e01'
 
 

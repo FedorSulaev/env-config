@@ -64,6 +64,11 @@ in
     secrets = {
       "ddns_env" = { };
       "nextcloud_env" = { };
+      "nextcloud_smtp_env" = {
+        owner = "root";
+        mode = "0400";
+        restartUnits = [ "podman-nextcloud.service" ];
+      };
       "hermes_env" = {
         restartUnits = [ "hermes-agent.service" ];
       };
@@ -598,8 +603,16 @@ in
           POSTGRES_HOST = "nextcloud-db";
           POSTGRES_DB = "nextcloud";
           REDIS_HOST = "nextcloud-redis";
+          SMTP_HOST = "mail.smtp2go.com";
+          SMTP_PORT = "465";
+          SMTP_SECURE = "ssl";
+          SMTP_AUTHTYPE = "LOGIN";
+          MAIL_FROM_ADDRESS = "nextcloud";
         };
-        environmentFiles = [ config.sops.secrets."nextcloud_env".path ];
+        environmentFiles = [
+          config.sops.secrets."nextcloud_env".path
+          config.sops.secrets."nextcloud_smtp_env".path
+        ];
         ports = [ "${nextcloudBackend}:80" ];
         volumes = [
           "/var/lib/nextcloud/html:/var/www/html"
