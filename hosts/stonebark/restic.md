@@ -15,6 +15,8 @@ test -d "$src" && nix build --file tests/restic.nix --arg nixpkgs "$src" \
 
 Only the disposable VM formats virtual disks and creates a test repository. It exercises systemd, Btrfs, encrypted Restic, PostgreSQL and SQLite. Test-only substitutes stand in for SOPS, SATA SMART, application units and the Podman transport. Faults include an interrupted export and a simulated nonzero exit after a real snapshot. This does **not** test the host, actual containers or application logins. Also run the [synthetic gates](../../tools/README.md).
 
+Use the separate [Nextcloud application rehearsal](../../tests/recovery/README.md) to test a database and file restore through WebDAV. Its synthetic self-test needs no backup access. Only the owner may run the copy procedure in a disposable, disconnected VM; it does not replace the complete recovery checklist below.
+
 ## Before any live work
 
 Each step requires owner approval. Do not use installation recipes, modify filesystems or point a recovery test at live application paths.
