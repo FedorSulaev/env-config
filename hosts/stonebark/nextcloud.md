@@ -75,6 +75,31 @@ To roll back just this CLI change, revert it and recreate the web container
 with the previous fragment. Verify the prior effective URL and check for a
 persisted override in `config.php`; leave Nginx and HSTS intact.
 
+## Two-factor authentication
+
+Stonebark requires a second factor for all current and future users. The
+read-only fragment sets policy, not enrollment. Keep a working provider enabled
+and store recovery codes separately from the authenticator and Nextcloud.
+Before switching, confirm a fresh administrator login with a second factor,
+retain console access and record the prior policy privately. Check for later
+fragments or `NC_` overrides. Clients without interactive login need app passwords.
+
+[Nextcloud 35.0.4](https://github.com/nextcloud/server/blob/v35.0.4/lib/private/Authentication/TwoFactorAuth/MandatoryTwoFactor.php)
+checks the string `'true'`, not a PHP boolean. Empty arrays do not clear older
+group entries during recursive configuration merging. `null` makes the reader
+use the empty defaults for both lists. Recheck this behavior on upgrades.
+
+After the approved rebuild, run `nc-occ twofactorauth:enforce` **without flags**.
+Expect `Two-factor authentication is enforced for all users` with no exceptions.
+Verify a fresh login in a private window before closing the original session,
+then check Administration Overview. The warning alone cannot confirm the scope.
+
+To roll back, revert the policy in Nix and recreate the container. Check the
+effective policy again: Nextcloud may have persisted merged values in `config.php`.
+Reconcile any remaining differences with the recorded settings under separate
+approval. Removing enforcement does not remove personal factors or restore access
+to a locked account. Use a saved recovery code if the authenticator is lost.
+
 ## Outgoing system email
 
 Use a dedicated SMTP2GO user, with open and click tracking disabled (including
