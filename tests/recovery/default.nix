@@ -38,5 +38,5 @@ assert pkgs.nextcloud35.version == "35.0.4";
 pkgs.writeShellScriptBin "rehearse-nextcloud" ''
   exec ${pkgs.coreutils}/bin/env -i TMPDIR="''${TMPDIR:-/tmp}" \
     ${pkgs.python3}/bin/python3 -IB ${./runner.py} ${pkgs.bubblewrap}/bin/bwrap \
-    ${closure}/store-paths ${pkgs.lib.makeBinPath packages} ${pkgs.nextcloud35} ${./guest.py} "$@"
+    ${closure}/store-paths ${pkgs.lib.makeBinPath packages} ${pkgs.nextcloud35} ${./guest.py} ${../../hosts/stonebark/restore.py} "$@"
 ''

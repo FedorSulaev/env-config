@@ -80,6 +80,8 @@ assert builtins.elem target [
     disabled = withBackup false;
     manual = withBackup true;
     backup = stone.services.restic.backups.stonebark;
+    hasRestore =
+      cfg: builtins.any (pkg: pkg.name or null == "stonebark-restore") cfg.environment.systemPackages;
     backupTimer = stone.systemd.timers.restic-backups-stonebark;
     actualService = stone.systemd.services.podman-actualBudget.serviceConfig;
     gateway = stone.systemd.services.hermes-agent;
@@ -229,6 +231,26 @@ assert builtins.elem target [
       && !(disabled.systemd.timers ? restic-backups-stonebark)
       && manual.systemd.services ? restic-backups-stonebark
       && !(manual.systemd.timers ? restic-backups-stonebark)
+      && hasRestore stone
+      && hasRestore manual
+      && !hasRestore disabled
+      &&
+        stone.systemd.services.podman-nextcloud.unitConfig.ConditionPathExists == [
+          "|!/var/lib/nextcloud/.restore-pending"
+          "|/run/stonebark-restore-testing"
+        ]
+      &&
+        builtins.all
+          (
+            name:
+            stone.systemd.services.${name}.unitConfig.ConditionPathExists
+            == "!/var/lib/nextcloud/.restore-pending"
+          )
+          [
+            "restic-backups-stonebark"
+            "nextcloud-cron"
+            "nextcloud-office"
+          ]
       && stone.services.stonebarkBackup.enable
       && stone.services.stonebarkBackup.nightly
       && stone.time.timeZone == "Europe/Bucharest"

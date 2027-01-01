@@ -6,6 +6,8 @@
 }:
 let
   cfg = config.services.stonebarkBackup;
+  nextcloud = config.virtualisation.oci-containers.containers ? nextcloud;
+  pending = "/var/lib/nextcloud/.restore-pending";
   python = "${pkgs.python3}/bin/python3 -IB ${./restic.py}";
   hook = action: ''
     #!${pkgs.runtimeShell}
@@ -19,6 +21,17 @@ in
   options.services.stonebarkBackup.nightly = lib.mkEnableOption "nightly Stonebark backup downtime";
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [
+      (pkgs.writeShellScriptBin "stonebark-restore" ''
+        exec ${pkgs.coreutils}/bin/env -i HOME=/root PATH=${
+          lib.makeBinPath [
+            pkgs.restic
+            pkgs.util-linux
+            pkgs.systemd
+            pkgs.podman
+            pkgs.coreutils
+          ]
+        } ${pkgs.python3}/bin/python3 -IB ${./restore.py} "$@"
+      '')
       (pkgs.writeShellScriptBin "stonebark-backup-status" ''
         export PATH=${lib.makeBinPath [ pkgs.util-linux ]}
         exec ${python} status
@@ -55,25 +68,41 @@ in
         else
           null;
     };
-    systemd.services.restic-backups-stonebark = {
-      path = with pkgs; [
-        restic
-        btrfs-progs
-        smartmontools
-        util-linux
-        podman
-        systemd
-        coreutils
-      ];
-      serviceConfig = {
-        StateDirectory = "stonebark-backup";
-        StateDirectoryMode = "0700";
-        RuntimeDirectoryMode = "0700";
-        UMask = "0077";
-        BindPaths = [ "/srv/storage" ];
-        ExecStartPost = "${python} verify";
-        TimeoutStartSec = "10h";
-        TimeoutStopSec = "10min";
+    systemd.services = {
+      # An interrupted cutover must not publish half a pair or back it up on boot.
+      podman-nextcloud = lib.mkIf nextcloud {
+        unitConfig.ConditionPathExists = [
+          "|!${pending}"
+          "|/run/stonebark-restore-testing"
+        ];
+      };
+      nextcloud-cron = lib.mkIf nextcloud {
+        unitConfig.ConditionPathExists = "!${pending}";
+      };
+      nextcloud-office = lib.mkIf nextcloud {
+        unitConfig.ConditionPathExists = "!${pending}";
+      };
+      restic-backups-stonebark = {
+        unitConfig.ConditionPathExists = "!${pending}";
+        path = with pkgs; [
+          restic
+          btrfs-progs
+          smartmontools
+          util-linux
+          podman
+          systemd
+          coreutils
+        ];
+        serviceConfig = {
+          StateDirectory = "stonebark-backup";
+          StateDirectoryMode = "0700";
+          RuntimeDirectoryMode = "0700";
+          UMask = "0077";
+          BindPaths = [ "/srv/storage" ];
+          ExecStartPost = "${python} verify";
+          TimeoutStartSec = "10h";
+          TimeoutStopSec = "10min";
+        };
       };
     };
   };

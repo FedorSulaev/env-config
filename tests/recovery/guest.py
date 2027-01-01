@@ -69,17 +69,18 @@ def seed(release, password):
 def restore():
     repo, snapshot, *_ = Path('/expected').read_text().splitlines()
     require(re.fullmatch('[a-f0-9]{64}', repo) and re.fullmatch('[a-f0-9]{64}', snapshot))
-    if not re.fullmatch(snapshot + r' [0-9]+\n', Path('/receipt').read_text()):
-        sys.exit(23)
+    sys.path.insert(0, '/')
+    import restore as recovery
     cmd = ['restic', '--no-cache', '--no-lock', '-r', '/repo', '-p', '/unlock']
     require(json.loads(run(*cmd, 'cat', 'config'))['id'] == repo)
-    record, = json.loads(run(*cmd, 'snapshots', '--json', snapshot))
-    require(record['id'] == snapshot and record['paths'] == [str(CAPTURE)])
-    tag, = record['tags']
-    require(re.fullmatch('[a-f0-9]{32}', tag))
+    try:
+        recovery.plan(cmd, snapshot, Path('/receipt').read_bytes())
+    except recovery.ReceiptError:
+        sys.exit(23)
+    recovery.extract(cmd, snapshot, Path('/out'), dry=True)
+    require(not any(Path('/out').iterdir()))
     run(*cmd, 'check', '--read-data')
-    run(*cmd, 'restore', snapshot, '--target', '/out', '--verify',
-        '--include', CAPTURE / 'nextcloud', '--include', CAPTURE / 'nextcloud.dump')
+    recovery.extract(cmd, snapshot, Path('/out'))
 
 
 def dav(user, filename, password=None, data=None):
@@ -136,7 +137,14 @@ $CONFIG = [
   'mail_smtphost'=>'127.0.0.1', 'mail_smtpport'=>1, 'logfile'=>'/tmp/nextcloud.log',
 ];
 """)
-    sp.Popen(['redis-server', '--bind', '127.0.0.1', '--save', '', '--appendonly', 'no'])
+    redis = sp.Popen(['redis-server', '--bind', '127.0.0.1', '--save', '', '--appendonly', 'no'])
+    for _ in range(100):
+        require(redis.poll() is None)
+        if sp.run(['redis-cli', 'ping'], stdout=sp.PIPE).stdout.strip() == b'PONG':
+            break
+        time.sleep(.05)
+    else:
+        raise ValueError('Redis unavailable')
     status = json.loads(run('php', 'occ', 'status', '--output=json'))
     require(status['installed'] and status['versionstring'] == '35.0.4'
             and not status['maintenance'] and not status['needsDbUpgrade'])
