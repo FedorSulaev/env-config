@@ -324,7 +324,7 @@ class DevDsk(unittest.TestCase):
                 'hosts/stonebark/homebox.nix',
                 'hosts/stonebark/nextcloud-cron.nix', 'hosts/stonebark/nextcloud_cron.py',
                 'hosts/stonebark/nextcloud-office.nix',
-                'hosts/stonebark/restic.nix', 'hosts/stonebark/restic.py',
+                'hosts/stonebark/restic.nix', 'hosts/stonebark/restic.py', 'hosts/stonebark/restore.py',
                 'hosts/stonebark/validation.nix', 'tools/packages.nix',
                 'tests/synthetic/stonebark-services.nix', 'tests/synthetic/stonebark-hermes.nix',
             })

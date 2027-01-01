@@ -9,14 +9,14 @@ RUNNER = sys.argv.pop(1)
 
 
 class Recovery(unittest.TestCase):
-    def test_reject_unsafe_scratch(self):
+    def test_private_copy_not_an_input(self):
         with tempfile.TemporaryDirectory() as work:
             link = Path(work, 'link')
             link.symlink_to(work)
             result = subprocess.run([RUNNER, '--copy'], env={'TMPDIR': str(link)},
                                     capture_output=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn(b'private scratch', result.stderr)
+            self.assertIn(b'synthetic fixtures only', result.stderr)
 
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as work:

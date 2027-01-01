@@ -15,7 +15,7 @@ test -d "$src" && nix build --file tests/restic.nix --arg nixpkgs "$src" \
 
 Only the disposable VM formats virtual disks and creates a test repository. It exercises systemd, Btrfs, encrypted Restic, PostgreSQL and SQLite. Test-only substitutes stand in for SOPS, SATA SMART, application units and the Podman transport. Faults include an interrupted export and a simulated nonzero exit after a real snapshot. This does **not** test the host, actual containers or application logins. Also run the [synthetic gates](../../tools/README.md).
 
-Use the separate [Nextcloud application rehearsal](../../tests/recovery/README.md) to test a database and file restore through WebDAV. Its synthetic self-test needs no backup access. Only the owner may run the copy procedure in a disposable, disconnected VM; it does not replace the complete recovery checklist below.
+The [Nextcloud integration test](../../tests/recovery/README.md) exercises the recovery code with a disposable application and no private inputs. It does not replace the operator procedure below.
 
 ## Before any live work
 
@@ -44,6 +44,119 @@ The job checks the destination, authenticated repository and sources first. It p
 A successful transfer must produce one snapshot tagged with the systemd invocation ID. The first run and the next run at least 30 days after a full read use `restic check --read-data`; otherwise a metadata check is due after seven days. Only after successful verification and staging cleanup is `backups/stonebark.receipt` replaced on the HDD (full snapshot ID and start time in Unix seconds). This root-only hint is not authenticated evidence on its own. Keep independent records of known-good restore points. Never assume `latest` is complete: exit 3 can leave a partial snapshot.
 
 Do not count the first snapshot as recoverable until an isolated application restore passes. Expect roughly a day of possible loss, longer on missed or failed runs. Check `stonebark-backup-status` as operator daily for free space, receipt age and integrity-check ages; a pending job, missing records, clock reversal or receipt at least 30 hours old requires investigation. It is a local receipt check, not a new repository scan. Also inspect the timer, unit result and local Gatus application checks. No new listeners or notifications.
+
+## Restore Nextcloud on Stonebark
+
+`stonebark-restore` is installed with the backup module. It never runs automatically.
+No restore or test is required to install it. Use the activated generation, not a
+standalone script: recovery depends on its systemd startup guards. Only the
+owner operates this tool as root on a trusted local console. Never give an agent
+access to the backup, passwords, database, extracted files or console output.
+
+### Identify and inspect
+
+Use the matching Stonebark generation, mounts, SOPS identity and Restic password.
+Keep independent records of the full IDs and matching root-only receipts; the
+current receipt is replaced nightly. The disk at `/srv/storage` must match the
+recorded Btrfs UUID and repository ID. Protect the original media; prefer an
+immutable offline copy. For a different disk/UUID, lost SOPS access or version
+mismatch use the manual isolated procedure below, not a bypass. No concurrent
+operators, mounts, jobs, pruning or writers. Work outside the backup window:
+the command holds the same nonblocking directory lock as Cron, which skips
+busy ticks. Restic runs without repository locks or cache, including on read-only
+media. A full read or import may time out after an hour; investigate before retrying.
+
+```sh
+stonebark-restore list
+stonebark-restore verify
+# Set id from an independently recorded successful run, never just the newest entry.
+stonebark-restore nextcloud --snapshot "$id" --dry-run
+# Optional extraction only; use a different new export-NAME for each attempt.
+stonebark-restore nextcloud --snapshot "$id" --target /var/lib/stonebark-backup/export-inspect
+```
+
+`list` includes candidates, not a guarantee of success. `verify` reads all data.
+For an older snapshot, add `--receipt /absolute/path/to/archived.receipt` to
+`nextcloud` (original root-owned 0600/0400 file, not reconstructed from a listing).
+Dry-run checks selection, receipt, space and the Restic plan, not application
+readiness. Both write modes check all data first, restore with `--verify`,
+and never overwrite an export. The export parent must be an existing private
+root-owned directory. Find `nextcloud/` and `nextcloud.dump` under the new
+export's `var/lib/stonebark-backup/capture/`. Treat them as sensitive, executable
+input. Review provenance, archive contents, links, roles, data coverage and
+compatibility offline before applying. Do not import `globals.sql` automatically.
+
+### Replace only the Nextcloud pair
+
+**Downtime and data loss after the selected snapshot.** Use only with trusted,
+reviewed Stonebark Nextcloud 35.0.4 data, local HTML/data, standard `oc_` tables,
+the matching pinned images already available locally, and matching application
+and database credentials. A generation switch can restart units: never combine it
+with recovery or a version upgrade. The original HTML and PostgreSQL volume
+directories must exist (empty ordinary directories on a fresh install are OK).
+Budget working space for the entire snapshot and at least five times the dump size
+for import plus 10% reserve. This is a conservative check, not an upper bound.
+
+Physically isolate the host from clients and outbound traffic first. Pause sync,
+drain all writers and assure no pending jobs. Stop Nginx independently with
+approval (other sites also become unavailable); it must remain stopped. Resolve
+failed or interrupted jobs first. Keep external isolation even through a reboot.
+Only then, from the private console:
+
+```sh
+stonebark-restore nextcloud --snapshot "$id" --apply
+```
+
+Confirm with `RESTORE ` followed by the independent full ID. Record the printed
+private work directory under `/var/lib/nextcloud/`. Extraction and validation
+precede cutover. The command stops active backup and Cron timers, stops web,
+Redis and PostgreSQL, moves both old directories aside and initializes a fresh
+database via the configured service. It imports the custom dump in a transaction
+as the configured database user, without old owners or privileges. It starts
+fresh Redis and the restored web application, checks the file catalog, Redis,
+service states and `occ status`, refreshes the data fingerprint, and resumes only
+previously active timers. It does not restart Nginx. Privately check the units,
+login, representative file contents, access denial and shares before admitting
+traffic; bring Nginx back under isolation for HTTPS checks. Verify Cron and the
+next backup. Clear stale clients carefully before resync. Keep the work directory
+(including the plaintext dump and `previous/` pair) protected until recovery is
+accepted; cleanup needs separate authorization.
+
+### Interrupted restore or rollback
+
+Stop on **any** error, including a failed sync. Do not retry, reboot, switch
+generations, delete staging or clear markers blindly. A timed-out systemctl or
+Podman client can leave work running. Inspect jobs, containers and private logs.
+
+1. Isolate clients. Stop Nginx and both timers, drain backup, Cron and Office,
+   then stop web, Redis and DB. Verify inactivity and no remaining writers.
+   `/var/lib/nextcloud/.restore-pending` blocks new backup, Cron, Office and web
+   starts, except that `/run/stonebark-restore-testing` permits the web probe.
+   Only after the restore process and all jobs have exited, remove any stale
+   probe exception. Verify it is absent **before any rollback moves**.
+2. Identify both originals and the matching private work directory (`WORK`).
+   Before cutover the original pair is untouched. During cutover the pending
+   directory holds `source` (work directory name), `timers` and any originals
+   already moved. Some may still be live. After cutover these records and both
+   originals are in `WORK/previous/`. Check both locations even on failure:
+   the last sync can fail after the rename. Stop if anything is uncertain.
+3. **Keep an existing pending directory in place**, including on resuming an
+   interrupted rollback. If absent after cutover, first create a new root-only
+   interlock with `mkdir -m 0700 /var/lib/nextcloud/.restore-pending` (no `-p`).
+   Retain `WORK/previous/` and record the rollback paths privately. In either
+   case run `sync -f /var/lib/nextcloud` and require exit status zero **before
+   moving anything**. Check every subsequent sync the same way.
+4. On that same filesystem, for each of `html` and `postgres` moved aside,
+   preserve any replacement at a new private path and rename its original back
+   to `/var/lib/nextcloud/` under its exact name. Leave unmoved or already
+   returned originals in place. Never mix generations, merge or overwrite.
+   Keep the interlock through all moves and any interruption.
+5. Confirm the complete matching original pair at the live paths and run
+   `sync -f /var/lib/nextcloud` successfully. **Only then** rename the pending
+   directory into new private retained storage on the same filesystem. Check
+   `sync -f /var/lib/nextcloud` again before starting DB, Redis and web. Verify
+   application and fingerprint before reconnecting, and restore the recorded
+   timers and ingress. Rolling back NixOS alone does not roll back application state.
 
 ## Recover into an empty, disconnected environment
 
