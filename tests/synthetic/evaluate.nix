@@ -90,6 +90,8 @@ assert builtins.elem target [
       in
       key.mode == "0400" && key.owner == "root" && key.path == "/run/secrets/${name}";
     cron = stone.systemd.services.nextcloud-cron;
+    smtp = stone.sops.secrets.nextcloud_smtp_env;
+    containers = stone.virtualisation.oci-containers.containers;
     timer = stone.systemd.timers.nextcloud-cron;
     gatus = stone.services.gatus;
     box = stone.virtualisation.oci-containers.containers.homebox;
@@ -201,6 +203,16 @@ assert builtins.elem target [
         ''
       && stone.services.nginx.enable
       && builtins.any (pkg: pkg.name or null == "nc-occ") stone.environment.systemPackages
+      && privateKey "nextcloud_smtp_env"
+      && smtp.restartUnits == [ "podman-nextcloud.service" ]
+      &&
+        containers.nextcloud.environmentFiles == [
+          stone.sops.secrets.nextcloud_env.path
+          smtp.path
+        ]
+      && builtins.all (
+        name: name == "nextcloud" || !(builtins.elem smtp.path containers.${name}.environmentFiles)
+      ) (builtins.attrNames containers)
       && builtins.elem "timers.target" timer.wantedBy
       && timer.timerConfig.OnBootSec == "5min"
       && timer.timerConfig.OnUnitActiveSec == "5min"
